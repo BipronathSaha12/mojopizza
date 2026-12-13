@@ -75,6 +75,11 @@ Seed the database (idempotent upsert for 1 Admin, 1 Demo Customer, 5 Bases, 5 Sa
 npm run seed
 ```
 
+Optionally seed **50 verified test customer accounts** (`testuser01@mojopizza.test` – `testuser50@mojopizza.test`, password `TestUser@Mojo2026!`) for QA/load testing:
+```bash
+npm run seed:test-users
+```
+
 Start the API + Socket.io + `node-cron` server:
 ```bash
 # With external MongoDB:
@@ -131,6 +136,7 @@ npm run build
 | `ADMIN_SEED_PASSWORD` | Seeded Admin password | `Admin@Wari2026!` |
 | `DEMO_CUSTOMER_EMAIL` | Seeded Demo Customer email | `customer@mojopizza.demo` |
 | `DEMO_CUSTOMER_PASSWORD` | Seeded Demo Customer password | `Customer@Mojo2026!` |
+| `TEST_USER_SEED_PASSWORD` | Password for the 50 bulk test customer accounts | `TestUser@Mojo2026!` |
 
 ### `client/.env.example`
 | Variable | Purpose | Default / Example |

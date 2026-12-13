@@ -10,6 +10,7 @@ Node.js (ESM), Express, Mongoose, Socket.io, Razorpay, Nodemailer, and `node-cro
 | `npm run dev` | Run development server with `--watch` (requires MongoDB on `MONGO_URI`) |
 | `npm run dev:standalone` | Run development server with automatic embedded MongoDB fallback (`.mongo-data/`) and auto-seed |
 | `npm run seed` | Idempotently seed Admin, Demo Customer (non-prod), 22 ingredients, and 8 signature pizzas |
+| `npm run seed:test-users` | Idempotently seed 50 verified test customer accounts (`testuser01`–`testuser50@mojopizza.test`) |
 | `npm test` | Run integration & security test suite (`node --test tests/*.test.js`) |
 
 ## Key Modules (`src/`)

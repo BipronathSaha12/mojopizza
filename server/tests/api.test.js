@@ -19,6 +19,7 @@ const { connectDB, disconnectDB } = await import('../src/config/db.js');
 const { createApp } = await import('../src/app.js');
 const { initSocketServer } = await import('../src/sockets/index.js');
 const { seedDatabase } = await import('../src/seeds/seedAdminAndInventory.js');
+const { seedTestUsers } = await import('../src/seeds/seedTestUsers.js');
 const { runLowStockCheck } = await import('../src/jobs/lowStockCron.js');
 const { default: User } = await import('../src/models/User.js');
 const { default: InventoryItem } = await import('../src/models/InventoryItem.js');
@@ -599,5 +600,35 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     });
     assert.equal(restockRes.status, 200);
     assert.equal(restockRes.json.data.item.lowStockAlertSent, false);
+  });
+
+  it('idempotently seeds 50 verified test users with strict customer RBAC isolation', async () => {
+    const firstRun = await seedTestUsers({ count: 50 });
+    assert.equal(firstRun.requestedCount, 50);
+    assert.equal(firstRun.insertedCount, 50);
+
+    const secondRun = await seedTestUsers({ count: 50 });
+    assert.equal(secondRun.insertedCount, 0);
+    assert.equal(secondRun.matchedCount, 50);
+
+    const testUserCount = await User.countDocuments({
+      email: { $regex: /^testuser\d+@mojopizza\.test$/ },
+    });
+    assert.equal(testUserCount, 50);
+
+    for (const email of ['testuser01@mojopizza.test', 'testuser50@mojopizza.test']) {
+      const loginRes = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        body: { email, password: 'TestUser@Mojo2026!' },
+      });
+      assert.equal(loginRes.status, 200);
+      assert.equal(loginRes.json.data.user.role, 'user');
+      assert.equal(loginRes.json.data.user.isVerified, true);
+
+      const adminCheck = await apiFetch('/api/admin/inventory', {
+        token: loginRes.json.data.token,
+      });
+      assert.equal(adminCheck.status, 403);
+    }
   });
 });
