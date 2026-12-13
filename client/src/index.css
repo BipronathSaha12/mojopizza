@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+    background-color: #fdf8f2;
+    color: #1f1715;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+}
+
+.ornate-card {
+  background: linear-gradient(180deg, #ffffff 0%, #fdfaf6 100%);
+  border: 1px solid #eadcd0;
+  box-shadow: 0 10px 30px -12px rgba(185, 28, 28, 0.12);
+}
+
+.floral-pattern-bg {
+  background-color: #fdf8f2;
+  background-image: radial-gradient(rgba(194, 65, 12, 0.06) 1px, transparent 1px),
+    radial-gradient(rgba(185, 28, 28, 0.04) 1px, #fdf8f2 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
