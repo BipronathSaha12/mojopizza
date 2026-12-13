@@ -1,0 +1,43 @@
+import http from 'http';
+import env from './config/env.js';
+import { connectDB, disconnectDB } from './config/db.js';
+import { logMailStartupStatus } from './config/mail.js';
+import { createApp } from './app.js';
+import { initSocketServer } from './sockets/index.js';
+import { startLowStockCron } from './jobs/lowStockCron.js';
+
+async function bootstrap() {
+  await connectDB();
+  await logMailStartupStatus();
+  const app = createApp();
+  const httpServer = http.createServer(app);
+
+  const io = initSocketServer(httpServer);
+  app.set('io', io);
+
+  const cronTask = startLowStockCron();
+
+  httpServer.listen(env.port, () => {
+    console.log(
+      `MOJO Pizza - 2X Toppings API listening on http://localhost:${env.port} (${env.nodeEnv})`
+    );
+  });
+
+  const shutdown = async (signal) => {
+    console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+    cronTask?.stop();
+    io.close();
+    httpServer.close(async () => {
+      await disconnectDB();
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

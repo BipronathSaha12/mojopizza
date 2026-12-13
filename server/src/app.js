@@ -1,0 +1,57 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+import env from './config/env.js';
+import { apiLimiter } from './middleware/rateLimiter.js';
+import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { handleRazorpayWebhook } from './controllers/paymentController.js';
+import authRoutes from './routes/authRoutes.js';
+import inventoryRoutes from './routes/inventoryRoutes.js';
+import orderRoutes from './routes/orderRoutes.js';
+import paymentRoutes from './routes/paymentRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import { getPublicReviews } from './controllers/orderController.js';
+
+export function createApp() {
+  const app = express();
+
+  app.set('trust proxy', 1);
+  app.use(helmet());
+  app.use(
+    cors({
+      origin: env.clientOrigins,
+      credentials: true,
+    })
+  );
+
+  // Raw-body Razorpay webhook MUST be mounted BEFORE express.json()
+  app.post(
+    '/api/payments/webhook',
+    express.raw({ type: 'application/json', limit: '256kb' }),
+    handleRazorpayWebhook
+  );
+
+  app.use(express.json({ limit: '100kb' }));
+  app.use('/api', apiLimiter);
+
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      store: 'MOJO Pizza - 2X Toppings',
+      db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    });
+  });
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/inventory', inventoryRoutes);
+  app.get('/api/reviews', getPublicReviews);
+  app.use('/api/orders', orderRoutes);
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/admin', adminRoutes);
+
+  app.use(notFound);
+  app.use(errorHandler);
+
+  return app;
+}
