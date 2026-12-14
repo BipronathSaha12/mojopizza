@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import Navbar from './components/Navbar';
+import ServerWakeBanner from './components/ServerWakeBanner';
 import Footer from './components/Footer';
 import ProtectedRoute from './components/ProtectedRoute';
 import HomePage from './pages/HomePage';
@@ -24,6 +25,7 @@ export default function App() {
         <CartProvider>
           <div className="min-h-screen flex flex-col bg-[#FDF8F2] text-[#1F1715]">
             <Navbar />
+            <ServerWakeBanner />
             <main className="flex-1">
               <Routes>
                 <Route path="/" element={<HomePage />} />

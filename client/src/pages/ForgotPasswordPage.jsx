@@ -1,13 +1,28 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Clock, ExternalLink, KeyRound } from 'lucide-react';
-import api from '../services/api';
+import { AlertTriangle, Clock, ExternalLink, Info, KeyRound } from 'lucide-react';
+import api, {
+  getNetworkStatus,
+  subscribeNetworkStatus,
+  warmUpServer,
+} from '../services/api';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [network, setNetwork] = useState(getNetworkStatus);
+
+  useEffect(() => {
+    const unsubscribe = subscribeNetworkStatus(setNetwork);
+    warmUpServer();
+    return unsubscribe;
+  }, []);
+
+  const resetDisabledByConfig =
+    network.capabilities !== null &&
+    network.capabilities.passwordResetEnabled === false;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -45,6 +60,26 @@ export default function ForgotPasswordPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {resetDisabledByConfig && (
+            <div className="p-4 rounded-2xl bg-[#FEF3C7] border border-[#FCD34D] text-[#78350F] text-xs space-y-2">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Info className="w-4 h-4 text-[#B45309] shrink-0" />
+                Password Reset Emails Paused in Demo Mode
+              </p>
+              <p>
+                This deployment runs without a custom verified mail domain, so
+                password reset emails are currently disabled. You can create a
+                new instant-active account or contact the store admin.
+              </p>
+              <Link
+                to="/register"
+                className="inline-block font-semibold text-[#B91C1C] underline"
+              >
+                Create a new account instead
+              </Link>
+            </div>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl bg-[#FEE2E2] text-[#991B1B] text-sm">
               {error}
@@ -53,11 +88,10 @@ export default function ForgotPasswordPage() {
 
           {result && (
             <div
-              className={`p-4 rounded-2xl border text-sm space-y-2 ${
-                result.smtpConfigured
+              className={`p-4 rounded-2xl border text-sm space-y-2 ${result.smtpConfigured
                   ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#14532D]'
                   : 'bg-[#FEF3C7] border-[#FCD34D] text-[#78350F]'
-              }`}
+                }`}
             >
               <p className="font-medium">{result.message}</p>
 
@@ -119,7 +153,7 @@ export default function ForgotPasswordPage() {
           </div>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || resetDisabledByConfig}
             className="w-full py-3 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white font-semibold shadow-sm disabled:opacity-60"
           >
             {submitting ? 'Sending Link...' : 'Send Reset Link'}

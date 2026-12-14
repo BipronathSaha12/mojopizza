@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import env from './config/env.js';
+import { isRealEmailConfigured } from './config/mail.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { handleStripeWebhook } from './controllers/paymentController.js';
@@ -36,23 +37,35 @@ export function createApp() {
   app.use('/api', apiLimiter);
 
   app.get('/api/health', (_req, res) => {
-      const dbConnected = mongoose.connection.readyState === 1;
-      res.status(dbConnected ? 200 : 503).json({
-        success: dbConnected,
-        store: 'MOJO Pizza - 2X Toppings',
-        db: dbConnected ? 'connected' : 'disconnected',
-      });
+    const dbConnected = mongoose.connection.readyState === 1;
+    const realMailConfigured = isRealEmailConfigured();
+    const passwordResetEnabled =
+      env.nodeEnv !== 'production' || realMailConfigured;
+
+    res.status(dbConnected ? 200 : 503).json({
+      success: dbConnected,
+      store: 'MOJO Pizza - 2X Toppings',
+      db: dbConnected ? 'connected' : 'disconnected',
+      capabilities: {
+        passwordResetEnabled,
+        autoVerifyWhenNoMail: Boolean(
+          env.nodeEnv === 'production' &&
+          !realMailConfigured &&
+          env.autoVerifyWhenNoMail
+        ),
+      },
     });
+  });
 
-    app.use('/api/auth', authRoutes);
-    app.use('/api/inventory', inventoryRoutes);
-    app.get('/api/reviews', getPublicReviews);
-    app.use('/api/orders', orderRoutes);
-    app.use('/api/payments', paymentRoutes);
-    app.use('/api/admin', adminRoutes);
+  app.use('/api/auth', authRoutes);
+  app.use('/api/inventory', inventoryRoutes);
+  app.get('/api/reviews', getPublicReviews);
+  app.use('/api/orders', orderRoutes);
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/admin', adminRoutes);
 
-    app.use(notFound);
-    app.use(errorHandler);
+  app.use(notFound);
+  app.use(errorHandler);
 
-    return app;
-  }
+  return app;
+}

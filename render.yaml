@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: mojopizza-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MAIL_PROVIDER
+        value: none
+      - key: AUTO_VERIFY_WHEN_NO_MAIL
+        value: "true"
+      - key: EMAIL_COOLDOWN_SECONDS
+        value: "60"
+      - key: AUTO_SEED_ON_BOOT
+        value: "true"
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: LOW_STOCK_CRON_SCHEDULE
+        value: "*/15 * * * *"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: MONGO_URI
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_SEED_EMAIL
+        sync: false
+      - key: ADMIN_SEED_PASSWORD
+        sync: false

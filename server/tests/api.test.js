@@ -831,6 +831,12 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
       assert.equal(legacyLogin.status, 200);
       assert.equal(legacyLogin.json.data.user.isVerified, true);
       assert.ok(legacyLogin.json.data.token);
+
+      // 4. Health capabilities reflect Option A mode while mail is disabled
+      const prodHealth = await apiFetch('/api/health');
+      assert.equal(prodHealth.status, 200);
+      assert.equal(prodHealth.json.capabilities.passwordResetEnabled, false);
+      assert.equal(prodHealth.json.capabilities.autoVerifyWhenNoMail, true);
     } finally {
       env.nodeEnv = prevNodeEnv;
       env.mailProvider = prevMailProvider;
@@ -843,6 +849,7 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     assert.equal(okHealth.status, 200);
     assert.equal(okHealth.json.success, true);
     assert.equal(okHealth.json.db, 'connected');
+    assert.equal(okHealth.json.capabilities.passwordResetEnabled, true);
 
     try {
       await disconnectDB();
