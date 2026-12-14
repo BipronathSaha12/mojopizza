@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "MOJO Pizza - 2X Toppings Full Simulation",
-    "description": "End-to-end Postman simulation collection for MOJO Pizza - 2X Toppings: Health, Auth, Menu/Builder Options, Server-Side Checkout, HMAC Payment Verification, Webhook Idempotency, and Admin Kitchen & Inventory Controls.",
+    "description": "End-to-end Postman simulation collection for MOJO Pizza - 2X Toppings: Health, Auth, Menu/Builder Options, Server-Side Stripe Checkout, Stripe-Signature Webhook Confirmation & Deduplication, and Admin Kitchen & Inventory Controls.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -146,7 +146,7 @@
       }
     },
     {
-      "name": "7. Create Checkout Order (Server-Authoritative)",
+      "name": "7. Create Stripe Checkout Order (Server-Authoritative)",
       "event": [
         {
           "listen": "test",
@@ -156,7 +156,10 @@
               "pm.test('Checkout created 201', () => pm.response.to.have.status(201));",
               "const data = pm.response.json().data;",
               "pm.environment.set('orderId', data.order._id);",
-              "pm.environment.set('razorpayOrderId', data.order.razorpayOrderId);"
+              "pm.environment.set('orderTotalPaise', String(data.order.totalPaise));",
+              "pm.environment.set('stripeSessionId', data.order.stripeSessionId);",
+              "pm.environment.set('stripeWebhookEventId', `evt_pm_${Date.now()}`);",
+              "pm.environment.set('stripePaymentIntentId', `pi_pm_${Date.now()}`);"
             ]
           }
         }
@@ -175,18 +178,22 @@
       }
     },
     {
-      "name": "8. Verify Payment (Auto HMAC-SHA256)",
+      "name": "8. Confirm Payment via Signed Stripe Webhook",
       "event": [
         {
           "listen": "prerequest",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "const orderId = pm.environment.get('razorpayOrderId');",
-              "const payId = pm.environment.get('razorpayPaymentId');",
-              "const secret = pm.environment.get('razorpayKeySecret');",
-              "const sig = CryptoJS.HmacSHA256(`${orderId}|${payId}`, secret).toString(CryptoJS.enc.Hex);",
-              "pm.environment.set('razorpaySignature', sig);"
+              "const ts = Math.floor(Date.now() / 1000);",
+              "const rawBody = pm.request.body.raw",
+              "  .replace('{{stripeWebhookEventId}}', pm.environment.get('stripeWebhookEventId'))",
+              "  .replace('{{stripeSessionId}}', pm.environment.get('stripeSessionId'))",
+              "  .replace('{{orderTotalPaise}}', pm.environment.get('orderTotalPaise'))",
+              "  .replace('{{stripePaymentIntentId}}', pm.environment.get('stripePaymentIntentId'));",
+              "const secret = pm.environment.get('stripeWebhookSecret');",
+              "const v1 = CryptoJS.HmacSHA256(`${ts}.${rawBody}`, secret).toString(CryptoJS.enc.Hex);",
+              "pm.environment.set('stripeSignature', `t=${ts},v1=${v1}`);"
             ]
           }
         },
@@ -195,12 +202,8 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Payment verified 200', () => pm.response.to.have.status(200));",
-              "const order = pm.response.json().data.order;",
-              "pm.test('Paid & inventory deducted', () => {",
-              "  pm.expect(order.paymentStatus).to.eql('paid');",
-              "  pm.expect(order.inventoryDeducted).to.eql(true);",
-              "});"
+              "pm.test('Stripe webhook confirmed 200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('Processed = true', () => pm.expect(pm.response.json().processed).to.eql(true));"
             ]
           }
         }
@@ -209,29 +212,32 @@
         "method": "POST",
         "header": [
           { "key": "Content-Type", "value": "application/json" },
-          { "key": "Authorization", "value": "Bearer {{userToken}}" }
+          { "key": "Stripe-Signature", "value": "{{stripeSignature}}" }
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"orderId\": \"{{orderId}}\",\n  \"razorpay_payment_id\": \"{{razorpayPaymentId}}\",\n  \"razorpay_signature\": \"{{razorpaySignature}}\"\n}"
+          "raw": "{\"id\":\"{{stripeWebhookEventId}}\",\"type\":\"checkout.session.completed\",\"data\":{\"object\":{\"id\":\"{{stripeSessionId}}\",\"payment_status\":\"paid\",\"amount_total\":{{orderTotalPaise}},\"currency\":\"inr\",\"payment_intent\":\"{{stripePaymentIntentId}}\",\"payment_method_types\":[\"card\"]}}}"
         },
-        "url": "{{baseUrl}}/payments/verify"
+        "url": "{{baseUrl}}/payments/webhook"
       }
     },
     {
-      "name": "9. Razorpay Webhook Idempotency Check",
+      "name": "9. Stripe Webhook Deduplication Check",
       "event": [
         {
           "listen": "prerequest",
           "script": {
             "type": "text/javascript",
             "exec": [
+              "const ts = Math.floor(Date.now() / 1000);",
               "const rawBody = pm.request.body.raw",
-              "  .replace('{{razorpayPaymentId}}', pm.environment.get('razorpayPaymentId'))",
-              "  .replace('{{razorpayOrderId}}', pm.environment.get('razorpayOrderId'));",
-              "const secret = pm.environment.get('razorpayWebhookSecret');",
-              "const sig = CryptoJS.HmacSHA256(rawBody, secret).toString(CryptoJS.enc.Hex);",
-              "pm.environment.set('webhookSignature', sig);"
+              "  .replace('{{stripeWebhookEventId}}', pm.environment.get('stripeWebhookEventId'))",
+              "  .replace('{{stripeSessionId}}', pm.environment.get('stripeSessionId'))",
+              "  .replace('{{orderTotalPaise}}', pm.environment.get('orderTotalPaise'))",
+              "  .replace('{{stripePaymentIntentId}}', pm.environment.get('stripePaymentIntentId'));",
+              "const secret = pm.environment.get('stripeWebhookSecret');",
+              "const v1 = CryptoJS.HmacSHA256(`${ts}.${rawBody}`, secret).toString(CryptoJS.enc.Hex);",
+              "pm.environment.set('stripeSignature', `t=${ts},v1=${v1}`);"
             ]
           }
         },
@@ -241,7 +247,8 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Webhook 200 OK', () => pm.response.to.have.status(200));",
-              "pm.test('Already processed = false (no double stock deduction)', () => {",
+              "pm.test('Deduplicated without double stock deduction', () => {",
+              "  pm.expect(pm.response.json().deduplicated).to.eql(true);",
               "  pm.expect(pm.response.json().processed).to.eql(false);",
               "});"
             ]
@@ -252,11 +259,11 @@
         "method": "POST",
         "header": [
           { "key": "Content-Type", "value": "application/json" },
-          { "key": "X-Razorpay-Signature", "value": "{{webhookSignature}}" }
+          { "key": "Stripe-Signature", "value": "{{stripeSignature}}" }
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"{{razorpayPaymentId}}\",\"order_id\":\"{{razorpayOrderId}}\"}}}}"
+          "raw": "{\"id\":\"{{stripeWebhookEventId}}\",\"type\":\"checkout.session.completed\",\"data\":{\"object\":{\"id\":\"{{stripeSessionId}}\",\"payment_status\":\"paid\",\"amount_total\":{{orderTotalPaise}},\"currency\":\"inr\",\"payment_intent\":\"{{stripePaymentIntentId}}\",\"payment_method_types\":[\"card\"]}}}"
         },
         "url": "{{baseUrl}}/payments/webhook"
       }

@@ -1,15 +1,15 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import http from 'node:http';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { io as ioClient } from 'socket.io-client';
+import Stripe from 'stripe';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test_jwt_secret_for_automated_verification_64_characters_long';
-process.env.RAZORPAY_KEY_ID = 'rzp_test_replace_me';
-process.env.RAZORPAY_KEY_SECRET = 'test_razorpay_secret_123456';
-process.env.RAZORPAY_WEBHOOK_SECRET = 'test_webhook_secret_654321';
+process.env.STRIPE_SECRET_KEY = 'sk_test_replace_me';
+process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_replace_me';
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret_for_automated_suite_123456';
 process.env.ADMIN_SEED_EMAIL = 'admin@pizzaburgwari.com';
 process.env.ADMIN_SEED_PASSWORD = 'Admin@Wari2026!';
 process.env.SMTP_USER = 'replace_with_smtp_user';
@@ -297,17 +297,27 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     const idorGet = await apiFetch(`/api/orders/${order._id}`, { token: otherToken });
     assert.equal(idorGet.status, 404);
 
-    // Invalid payment ID format rejected by Zod validator
+    // Invalid Stripe session ID format rejected by Zod validator
     const badFormatVerify = await apiFetch('/api/payments/verify', {
       method: 'POST',
       token: userToken,
       body: {
         orderId: order._id,
-        razorpay_payment_id: 'invalid_id',
-        razorpay_signature: '0'.repeat(64),
+        sessionId: 'invalid_session_id',
       },
     });
     assert.equal(badFormatVerify.status, 400);
+
+    // Mismatched Stripe session ID rejected even with valid format
+    const mismatchVerify = await apiFetch('/api/payments/verify', {
+      method: 'POST',
+      token: userToken,
+      body: {
+        orderId: order._id,
+        sessionId: 'cs_test_wrong_session_12345678',
+      },
+    });
+    assert.equal(mismatchVerify.status, 400);
 
     // Failed checkout flow cannot be replayed/verified later
     const failCheckout = await apiFetch('/api/orders/create-checkout', {
@@ -337,17 +347,12 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     assert.equal(markFailRes.status, 200);
     assert.equal(markFailRes.json.data.order.paymentStatus, 'failed');
 
-    const replayFailedSig = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(`${failedOrder.razorpayOrderId}|pay_test_failed_01`)
-      .digest('hex');
     const verifyFailedRes = await apiFetch('/api/payments/verify', {
       method: 'POST',
       token: userToken,
       body: {
         orderId: failedOrder._id,
-        razorpay_payment_id: 'pay_test_failed_01',
-        razorpay_signature: replayFailedSig,
+        sessionId: failedOrder.stripeSessionId,
       },
     });
     assert.equal(verifyFailedRes.status, 409);
@@ -356,21 +361,25 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     const devSimBlocked = await apiFetch('/api/payments/dev-simulate', {
       method: 'POST',
       token: userToken,
-      body: { orderId: order._id, outcome: 'success', method: 'upi' },
+      body: { orderId: order._id, outcome: 'success', method: 'card' },
     });
     assert.equal(devSimBlocked.status, 403);
 
-    // Forged signature rejected
-    const forgedVerify = await apiFetch('/api/payments/verify', {
+    // Forged Stripe webhook signature rejected
+    const forgedWebhookBody = JSON.stringify({
+      id: 'evt_forged_001',
+      type: 'checkout.session.completed',
+      data: { object: { id: order.stripeSessionId } },
+    });
+    const forgedWhRes = await apiFetch('/api/payments/webhook', {
       method: 'POST',
-      token: userToken,
-      body: {
-        orderId: order._id,
-        razorpay_payment_id: 'pay_test_001',
-        razorpay_signature: '0'.repeat(64),
+      body: forgedWebhookBody,
+      headers: {
+        'Content-Type': 'application/json',
+        'Stripe-Signature': 't=123456,v1=' + '0'.repeat(64),
       },
     });
-    assert.equal(forgedVerify.status, 400);
+    assert.equal(forgedWhRes.status, 400);
 
     // Connect sockets for admin, owner, and attacker
     const unauthSocket = ioClient(baseUrl, { autoConnect: true, reconnection: false });
@@ -407,26 +416,43 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
         adminSocket.once('admin:newOrder', resolve)
       );
 
-      // Valid HMAC-SHA256 payment verification
-      const validSig = crypto
-        .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-        .update(`${order.razorpayOrderId}|pay_test_valid_001`)
-        .digest('hex');
-
-      const verifyRes = await apiFetch('/api/payments/verify', {
-        method: 'POST',
-        token: userToken,
-        body: {
-          orderId: order._id,
-          razorpay_payment_id: 'pay_test_valid_001',
-          razorpay_signature: validSig,
+      // Valid signed Stripe webhook confirms paid order, deducts stock, and broadcasts socket
+      const validWebhookPayload = JSON.stringify({
+        id: 'evt_test_completed_001',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: order.stripeSessionId,
+            payment_status: 'paid',
+            amount_total: order.totalPaise,
+            currency: 'inr',
+            payment_intent: 'pi_test_valid_001',
+            payment_method_types: ['card'],
+          },
         },
       });
-      assert.equal(verifyRes.status, 200, JSON.stringify(verifyRes.json));
-      assert.equal(verifyRes.json.data.order.paymentStatus, 'paid');
-      assert.equal(verifyRes.json.data.order.inventoryDeducted, true);
-      assert.equal(verifyRes.json.data.order.adminApproved, false);
-      assert.ok(verifyRes.json.data.order.receiptNumber?.startsWith('RCPT-'));
+      const validStripeSig = Stripe.webhooks.generateTestHeaderString({
+        payload: validWebhookPayload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
+
+      const whConfirmRes = await apiFetch('/api/payments/webhook', {
+        method: 'POST',
+        body: validWebhookPayload,
+        headers: {
+          'Content-Type': 'application/json',
+          'Stripe-Signature': validStripeSig,
+        },
+      });
+      assert.equal(whConfirmRes.status, 200, JSON.stringify(whConfirmRes.json));
+      assert.equal(whConfirmRes.json.processed, true);
+
+      const confirmedOrder = await Order.findById(order._id).lean();
+      assert.equal(confirmedOrder.paymentStatus, 'paid');
+      assert.equal(confirmedOrder.inventoryDeducted, true);
+      assert.equal(confirmedOrder.stripePaymentIntentId, 'pi_test_valid_001');
+      assert.equal(confirmedOrder.adminApproved, false);
+      assert.ok(confirmedOrder.receiptNumber?.startsWith('RCPT-'));
 
       const adminNewOrderEvent = await adminNewOrderPromise;
       assert.equal(adminNewOrderEvent.order.orderNumber, order.orderNumber);
@@ -461,63 +487,176 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
       const updatedBase = await InventoryItem.findById(base._id);
       assert.equal(updatedBase.stock, 28);
 
-      // Duplicate webhook must NOT double-deduct stock
-      const webhookBody = JSON.stringify({
-        event: 'payment.captured',
-        payload: {
-          payment: {
-            entity: {
-              id: 'pay_test_valid_001',
-              order_id: order.razorpayOrderId,
-            },
+      // Exact duplicate Stripe event ID deduplicated in O(1) without double-deducting stock
+      const dupEventSig = Stripe.webhooks.generateTestHeaderString({
+        payload: validWebhookPayload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
+      const dupEventRes = await apiFetch('/api/payments/webhook', {
+        method: 'POST',
+        body: validWebhookPayload,
+        headers: {
+          'Content-Type': 'application/json',
+          'Stripe-Signature': dupEventSig,
+        },
+      });
+      assert.equal(dupEventRes.status, 200);
+      assert.equal(dupEventRes.json.deduplicated, true);
+      assert.equal(dupEventRes.json.processed, false);
+
+      // Even a fresh event ID for the same session must NOT double-deduct stock
+      const secondEventPayload = JSON.stringify({
+        id: 'evt_test_completed_002',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: order.stripeSessionId,
+            payment_status: 'paid',
+            amount_total: order.totalPaise,
+            currency: 'inr',
+            payment_intent: 'pi_test_valid_001',
           },
         },
       });
-      const webhookSig = crypto
-        .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
-        .update(webhookBody)
-        .digest('hex');
-
-      const whRes = await apiFetch('/api/payments/webhook', {
+      const secondEventSig = Stripe.webhooks.generateTestHeaderString({
+        payload: secondEventPayload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
+      const secondEventRes = await apiFetch('/api/payments/webhook', {
         method: 'POST',
-        body: webhookBody,
+        body: secondEventPayload,
         headers: {
           'Content-Type': 'application/json',
-          'X-Razorpay-Signature': webhookSig,
+          'Stripe-Signature': secondEventSig,
         },
       });
-      assert.equal(whRes.status, 200);
-      assert.equal(whRes.json.processed, false);
+      assert.equal(secondEventRes.status, 200);
+      assert.equal(secondEventRes.json.processed, false);
       const baseAfterWebhook = await InventoryItem.findById(base._id);
       assert.equal(baseAfterWebhook.stock, 28);
 
       // Webhook currency mismatch must be rejected
       const badCurrencyWebhook = JSON.stringify({
-        event: 'payment.captured',
-        payload: {
-          payment: {
-            entity: {
-              id: 'pay_test_valid_002',
-              order_id: order.razorpayOrderId,
-              amount: order.totalPaise,
-              currency: 'USD',
-            },
+        id: 'evt_test_bad_currency_003',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: order.stripeSessionId,
+            payment_status: 'paid',
+            amount_total: order.totalPaise,
+            currency: 'usd',
+            payment_intent: 'pi_test_valid_003',
           },
         },
       });
-      const badCurrencySig = crypto
-        .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
-        .update(badCurrencyWebhook)
-        .digest('hex');
+      const badCurrencySig = Stripe.webhooks.generateTestHeaderString({
+        payload: badCurrencyWebhook,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
       const badCurrencyRes = await apiFetch('/api/payments/webhook', {
         method: 'POST',
         body: badCurrencyWebhook,
         headers: {
           'Content-Type': 'application/json',
-          'X-Razorpay-Signature': badCurrencySig,
+          'Stripe-Signature': badCurrencySig,
         },
       });
       assert.equal(badCurrencyRes.status, 400);
+
+      // Expired checkout session marks pending order failed
+      const expCheckout = await apiFetch('/api/orders/create-checkout', {
+        method: 'POST',
+        token: userToken,
+        body: {
+          items: [
+            {
+              itemType: 'custom',
+              baseId: base._id,
+              sauceId: sauce._id,
+              cheeseId: cheese._id,
+              vegetableIds: [],
+              quantity: 1,
+            },
+          ],
+          serviceType: 'Takeaway',
+        },
+      });
+      assert.equal(expCheckout.status, 201);
+      const expOrder = expCheckout.json.data.order;
+      const expiredPayload = JSON.stringify({
+        id: 'evt_test_expired_004',
+        type: 'checkout.session.expired',
+        data: { object: { id: expOrder.stripeSessionId } },
+      });
+      const expiredSig = Stripe.webhooks.generateTestHeaderString({
+        payload: expiredPayload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
+      const expWhRes = await apiFetch('/api/payments/webhook', {
+        method: 'POST',
+        body: expiredPayload,
+        headers: {
+          'Content-Type': 'application/json',
+          'Stripe-Signature': expiredSig,
+        },
+      });
+      assert.equal(expWhRes.status, 200);
+      const expOrderAfter = await Order.findById(expOrder._id).lean();
+      assert.equal(expOrderAfter.paymentStatus, 'failed');
+
+      // Concurrent stock exhaustion after checkout triggers automatic refund state cleanly
+      await InventoryItem.updateOne({ _id: base._id }, { $set: { stock: 1 } });
+      const raceCheckout = await apiFetch('/api/orders/create-checkout', {
+        method: 'POST',
+        token: userToken,
+        body: {
+          items: [
+            {
+              itemType: 'custom',
+              baseId: base._id,
+              sauceId: sauce._id,
+              cheeseId: cheese._id,
+              vegetableIds: [],
+              quantity: 1,
+            },
+          ],
+          serviceType: 'Takeaway',
+        },
+      });
+      assert.equal(raceCheckout.status, 201);
+      const raceOrder = raceCheckout.json.data.order;
+      // Simulate another buyer consuming the last unit before webhook arrives
+      await InventoryItem.updateOne({ _id: base._id }, { $set: { stock: 0 } });
+      const racePayload = JSON.stringify({
+        id: 'evt_test_stock_race_005',
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: raceOrder.stripeSessionId,
+            payment_status: 'paid',
+            amount_total: raceOrder.totalPaise,
+            currency: 'inr',
+            payment_intent: 'pi_test_race_005',
+          },
+        },
+      });
+      const raceSig = Stripe.webhooks.generateTestHeaderString({
+        payload: racePayload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET,
+      });
+      const raceWhRes = await apiFetch('/api/payments/webhook', {
+        method: 'POST',
+        body: racePayload,
+        headers: {
+          'Content-Type': 'application/json',
+          'Stripe-Signature': raceSig,
+        },
+      });
+      assert.equal(raceWhRes.status, 200);
+      assert.equal(raceWhRes.json.refunded, true);
+      const raceOrderAfter = await Order.findById(raceOrder._id).lean();
+      assert.equal(raceOrderAfter.paymentStatus, 'refunded');
+      await InventoryItem.updateOne({ _id: base._id }, { $set: { stock: 28 } });
 
       // Admin query operator injection attempt must not bypass filter validation
       const adminFilterRes = await apiFetch(
