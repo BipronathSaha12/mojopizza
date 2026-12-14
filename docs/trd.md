@@ -18,13 +18,13 @@ MojoPizza/
 │   ├── .env.example
 │   ├── package.json            # "type": "module"
 │   ├── src/
-│   │   ├── config/             # db.js, env.js, mail.js, razorpay.js
+│   │   ├── config/             # db.js, devDb.js, env.js, mail.js, stripe.js
 │   │   ├── controllers/        # auth, inventory, order, payment, admin
 │   │   ├── jobs/               # lowStockCron.js
 │   │   ├── middleware/         # authMiddleware, roleMiddleware, rateLimiter, errorHandler
-│   │   ├── models/             # User, InventoryItem, Order, PizzaVariety
+│   │   ├── models/             # User, InventoryItem, Order, PizzaVariety, WebhookEvent
 │   │   ├── routes/             # auth, inventory, orders, payments, admin
-│   │   ├── seeds/              # seedAdminAndInventory.js
+│   │   ├── seeds/              # seedAdminAndInventory.js, seedTestUsers.js
 │   │   ├── services/           # orderConfirmationService.js, emailService.js
 │   │   ├── sockets/            # index.js (Socket.io auth & room handlers)
 │   │   ├── utils/              # tokenUtils.js, asyncHandler.js, AppError.js
@@ -54,14 +54,14 @@ All JSON responses follow `{ success: boolean, message?: string, data?: ... }`.
 | `GET` | `/api/auth/me` | JWT (`user`/`admin`) | — | `200` `{ user }` |
 | `GET` | `/api/inventory/options` | Public | — | `200` `{ grouped: { base, sauce, cheese, vegetable }, varieties }` (5s TTL cached) |
 | `GET` | `/api/reviews` | Public | — | `200` `{ reviews }` (latest verified customer reviews) |
-| `POST` | `/api/orders/create-checkout` | JWT (`user`) | `{ items: [...], serviceType, deliveryAddress?, notes? }` | `201` `{ order, razorpayOrder: { id, amount, currency, keyId, simulated } }` |
+| `POST` | `/api/orders/create-checkout` | JWT (`user`) | `{ items: [...], serviceType, deliveryAddress?, notes? }` | `201` `{ order, stripeCheckout: { sessionId, url, amount, currency, publishableKey, simulated } }` |
 | `GET` | `/api/orders/my-orders` | JWT (`user`) | `?page=1&limit=25` | `200` `{ orders, pagination }` (scoped to `req.user.id`) |
 | `GET` | `/api/orders/:id` | JWT (`user`) | URL param `id` | `200` `{ order }` (ownership enforced: `order.user === req.user.id`) |
 | `POST` | `/api/orders/:id/review` | JWT (`user`) | `{ rating: 1..5, comment }` | `201` `{ order }` (requires `Delivered`; 1 review per order) |
-| `POST` | `/api/payments/verify` | JWT (`user`) | `{ orderId, razorpay_payment_id, razorpay_signature }` | `200` `{ order }` (HMAC + gateway fetch + idempotent stock deduction) |
+| `POST` | `/api/payments/verify` | JWT (`user`) | `{ orderId, sessionId }` | `200` `{ order }` (Stripe session retrieve + idempotent stock deduction / auto-refund on shortage) |
 | `POST` | `/api/payments/mark-failed` | JWT (`user`) | `{ orderId, reason? }` | `200` `{ order }` (marks `pending` order `failed`) |
-| `POST` | `/api/payments/dev-simulate` | JWT (`user`, dev only) | `{ orderId, outcome, method }` | `200` (`403` in production or when live Razorpay keys are set) |
-| `POST` | `/api/payments/webhook` | Razorpay Raw Signature | Raw JSON payload + `X-Razorpay-Signature` header | `200` `{ received: true, processed: boolean }` |
+| `POST` | `/api/payments/dev-simulate` | JWT (`user`, dev only) | `{ orderId, outcome, method }` | `200` (`403` in production or when live/test Stripe keys are set) |
+| `POST` | `/api/payments/webhook` | Stripe Raw Signature | Raw JSON payload + `Stripe-Signature` header | `200` `{ received: true, processed: boolean, deduplicated?: boolean, refunded?: boolean }` |
 | `GET` | `/api/admin/inventory` | JWT (`admin`) | — | `200` `{ items, lowStockCount }` |
 | `PATCH` | `/api/admin/inventory/:id` | JWT (`admin`) | `{ stock?, threshold?, pricePaise?, isAvailable? }` | `200` `{ item }` (resets `lowStockAlertSent: false` if `stock >= threshold`) |
 | `GET` | `/api/admin/orders` | JWT (`admin`) | `?status=&page=1&limit=25` | `200` `{ orders, pagination }` |
@@ -94,12 +94,13 @@ All JSON responses follow `{ success: boolean, message?: string, data?: ... }`.
 | `PORT` | Express + Socket.io HTTP port | `5000` |
 | `NODE_ENV` | Runtime environment (`development`/`production`/`test`) | `development` |
 | `MONGO_URI` | MongoDB connection URI | `mongodb://127.0.0.1:27017/pizzaburg_wari` |
+| `MONGO_MAX_POOL_SIZE` / `MONGO_MIN_POOL_SIZE` | Mongoose connection pool bounds | `100` / `5` |
 | `CLIENT_URL` | Comma-separated CORS origins & primary verification link base | `http://localhost:5173` |
 | `JWT_SECRET` | HS256 JWT signing secret (≥ 32 chars; placeholder rejected in production) | `replace_with_a_strong_64_character_hex_secret` |
 | `JWT_EXPIRES_IN` | JWT expiration window | `7d` |
-| `RAZORPAY_KEY_ID` | Razorpay Test Mode Key ID | `rzp_test_replace_me` |
-| `RAZORPAY_KEY_SECRET` | Razorpay Test Mode Key Secret | `replace_with_razorpay_test_secret` |
-| `RAZORPAY_WEBHOOK_SECRET` | Razorpay Webhook HMAC secret | `replace_with_razorpay_webhook_secret` |
+| `STRIPE_SECRET_KEY` | Stripe Secret Key (`sk_test_...` / `sk_live_...`, required in production) | `sk_test_replace_me` |
+| `STRIPE_PUBLISHABLE_KEY` | Stripe Publishable Key (`pk_test_...` / `pk_live_...`) | `pk_test_replace_me` |
+| `STRIPE_WEBHOOK_SECRET` | Stripe Webhook signing secret (`whsec_...`, required in production) | `whsec_replace_me` |
 | `MAIL_PROVIDER` | Mail backend (`auto`, `resend`, `smtp`, `ethereal`, `json`) | `auto` |
 | `RESEND_API_KEY` | Resend HTTPS transactional email API key | `replace_with_resend_api_key` |
 | `SMTP_HOST` | Pooled SMTP host (Brevo / SES / Postmark / Gmail) | `smtp-relay.brevo.com` |
@@ -115,10 +116,11 @@ All JSON responses follow `{ success: boolean, message?: string, data?: ... }`.
 | `ADMIN_SEED_PASSWORD` | Seeded admin login password | `Admin@Wari2026!` |
 | `DEMO_CUSTOMER_EMAIL` | Dev/demo customer login email | `customer@mojopizza.demo` |
 | `DEMO_CUSTOMER_PASSWORD` | Dev/demo customer login password | `Customer@Mojo2026!` |
+| `TEST_USER_SEED_PASSWORD` | Password for 50 bulk test customer accounts (`seed:test-users`) | `TestUser@Mojo2026!` |
 
 ### `client/.env.example`
 | Variable | Purpose | Example / Default |
 |---|---|---|
 | `VITE_API_URL` | Backend REST API base URL | `http://localhost:5000/api` |
 | `VITE_SOCKET_URL` | Backend Socket.io server URL | `http://localhost:5000` |
-| `VITE_RAZORPAY_KEY_ID` | Public Razorpay Test Key ID for Checkout modal | `rzp_test_replace_me` |
+| `VITE_STRIPE_PUBLISHABLE_KEY` | Public Stripe Publishable Key (`pk_test_...` / `pk_live_...`) | `pk_test_replace_me` |

@@ -35,6 +35,9 @@ coverage/
 .eslintcache
 .cache/
 
+# Local agent tooling
+.agents/
+
 # OS & editor metadata
 .DS_Store
 Thumbs.db

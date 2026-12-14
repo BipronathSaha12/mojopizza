@@ -1,6 +1,6 @@
 # MOJO Pizza - 2X Toppings — Backend API (`server/`)
 
-Node.js (ESM), Express, Mongoose, Socket.io, Razorpay, Nodemailer, and `node-cron` API service.
+Node.js (ESM), Express, Mongoose, Socket.io, Stripe, Nodemailer, and `node-cron` API service.
 
 ## Scripts
 
@@ -14,7 +14,7 @@ Node.js (ESM), Express, Mongoose, Socket.io, Razorpay, Nodemailer, and `node-cro
 | `npm test` | Run integration & security test suite (`node --test tests/*.test.js`) |
 
 ## Key Modules (`src/`)
-- `config/` — `env.js` (production secret validation), `db.js`, `mail.js`, `razorpay.js`
+- `config/` — `env.js` (production secret validation), `db.js`, `devDb.js`, `mail.js`, `stripe.js`
 - `controllers/` — `authController.js`, `inventoryController.js`, `orderController.js`, `paymentController.js`, `adminController.js`
 - `services/` — `orderConfirmationService.js` (atomic stock deduction + transactions), `emailService.js` (Resend/SMTP/Ethereal with HTML escaping)
 - `sockets/` — JWT-authenticated Socket.io server with order room ownership enforcement

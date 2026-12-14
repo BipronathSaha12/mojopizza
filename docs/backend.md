@@ -56,12 +56,15 @@ Signature MOJO Pizza - 2X Toppings varieties mapped directly to `InventoryItem` 
 | `deliveryAddress` | `String` | trim, default `''` | Required when `serviceType === 'Delivery'` |
 | `notes` | `String` | trim, max 300 | Special kitchen instructions |
 | `totalPaise` | `Number` | required, integer, min 100 | Server-computed total in integer paise |
-| `currency` | `String` | default `'INR'` | Razorpay currency |
-| `paymentStatus` | `String` | enum `['pending', 'paid', 'failed']`, default `'pending'` | Updated only after HMAC verification |
+| `currency` | `String` | default `'INR'` | Stripe currency (`inr` in Checkout) |
+| `paymentProvider` | `String` | enum `['stripe', 'stripe_sandbox']`, default `'stripe'` | Active gateway mode |
+| `paymentStatus` | `String` | enum `['pending', 'paid', 'failed', 'refunded']`, default `'pending'` | Updated only after Stripe verification / webhook / refund |
 | `inventoryDeducted` | `Boolean` | default `false` | Atomic idempotency lock |
 | `orderStatus` | `String` | enum `['Order Received', 'In Kitchen', 'Sent to Delivery', 'Delivered']`, default `'Order Received'` | Real-time tracked stage |
-| `razorpayOrderId` | `String` | required, unique | DB-authoritative Razorpay order ID |
-| `razorpayPaymentId` | `String` | default `null` | Set on capture/verification |
+| `stripeSessionId` | `String` | required, partial unique index (`$type: 'string'`) | DB-authoritative Stripe Checkout Session ID |
+| `stripePaymentIntentId` | `String` | partial unique index (`$type: 'string'`) | Set on verification/webhook; prevents intent replay |
+| `stripeRefundId` / `refundedAt` | `String` / `Date` | default `null` | Populated on automatic stock-shortage or Stripe refund |
+| `expiresAt` | `Date` | default `+30m` | Checkout session expiration timestamp |
 | `paymentMethod` / `paymentFailureReason` | `String` | default `null` | Gateway audit trail |
 | `adminApproved` / `approvedAt` | `Boolean` / `Date` | `false` / `null` | Set when admin approves paid order |
 | `kitchenToken` / `receiptNumber` | `String` | default `null` | Token (`TKN-...`) & receipt (`RCPT-...`) |
@@ -84,8 +87,19 @@ Each element of `Order.items`:
 
 ---
 
-## 2. Idempotent Seed Script (`server/src/seeds/seedAdminAndInventory.js`)
-Uses `findOneAndUpdate(..., { upsert: true })` keyed by `email` (for Admin) and `slug` (for InventoryItem & PizzaVariety) so re-running never creates duplicates or overwrites modified live stock unless explicitly forced.
+### 1.5 `WebhookEvent` (`WebhookEvent.js`)
+| Field | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `eventId` | `String` | required, unique, trim | Stripe `evt_...` identifier for O(1) webhook deduplication |
+| `provider` | `String` | enum `['stripe']`, default `'stripe'` | Webhook source |
+| `eventType` | `String` | required, trim | e.g. `checkout.session.completed`, `checkout.session.expired` |
+| `processedAt` | `Date` | default `Date.now`, TTL `30d` | Auto-expires old deduplication markers after 30 days |
+
+---
+
+## 2. Idempotent Seed Scripts (`server/src/seeds/`)
+- **`seedAdminAndInventory.js` (`npm run seed`):** Uses `findOneAndUpdate(..., { upsert: true })` keyed by `email` (for Admin / Demo Customer) and `slug` (for InventoryItem & PizzaVariety) so re-running never creates duplicates or overwrites modified live stock unless explicitly forced.
+- **`seedTestUsers.js` (`npm run seed:test-users`):** Bulk-upserts `50` verified test customer accounts (`testuser01@mojopizza.test` – `testuser50@mojopizza.test`, `role: 'user'`) for QA/load testing; blocked in `NODE_ENV=production` unless `ALLOW_TEST_USER_SEED=true`.
 - **Admin:** Reads `ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` from `.env`, sets `role: 'admin'`, `isVerified: true`.
 - **5 Pizza Bases** (`stock: 30, threshold: 20`):
   1. Classic Hand-Tossed Crust (`₹149` / `14900` paise)
@@ -118,12 +132,13 @@ Uses `findOneAndUpdate(..., { upsert: true })` keyed by `email` (for Admin) and 
 ---
 
 ## 2.5 High-Scale Database Hardening
-- **Connection Pooling (`db.js`):** Configured with `maxPoolSize: 100`, `minPoolSize: 10`, `maxIdleTimeMS: 30000`, and `socketTimeoutMS: 45000` to sustain high concurrent read/write traffic without connection exhaustion.
-- **Compound & Sparse Indexes:**
+- **Connection Pooling (`db.js`):** Tunable via `MONGO_MAX_POOL_SIZE` (default `100`) and `MONGO_MIN_POOL_SIZE` (default `5`), with `maxIdleTimeMS: 30000` and `socketTimeoutMS: 45000` to sustain high concurrent traffic without connection exhaustion.
+- **Compound & Partial Unique Indexes:**
   - `User`: unique `email`, sparse indexes on `verificationTokenHash` & `resetPasswordTokenHash`.
   - `InventoryItem`: `{ category: 1, isAvailable: 1, pricePaise: 1 }` and `{ lowStockAlertSent: 1, stock: 1, threshold: 1 }`.
   - `PizzaVariety`: `{ isFeatured: 1, category: 1 }`.
-  - `Order`: `{ user: 1, createdAt: -1 }`, `{ paymentStatus: 1, orderStatus: 1, createdAt: -1 }`, `{ createdAt: -1 }`.
+  - `Order`: `{ user: 1, createdAt: -1 }`, `{ paymentStatus: 1, orderStatus: 1, createdAt: -1 }`, `{ createdAt: -1 }`, plus partial unique indexes (`$type: 'string'`) on `stripeSessionId` and `stripePaymentIntentId`.
+  - `WebhookEvent`: unique `eventId` with 30-day TTL on `processedAt`.
 - **Read-Path Optimization:** `.lean()` on read-only queries, 5-second TTL catalog cache on `GET /api/inventory/options` (invalidated automatically on stock deduction or admin restock), and server-side pagination (`?page=&limit=`) on `GET /api/orders/my-orders` and `GET /api/admin/orders`.
 
 ---

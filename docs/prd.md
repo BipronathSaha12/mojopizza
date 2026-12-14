@@ -15,7 +15,7 @@
 ---
 
 ## 2. Target Personas
-1. **Customer (`role: 'user'`):** Hungry local diners in Kolkata / North Dumdum ordering signature 2X-topping pizzas or crafting custom pizzas across 4 steps, paying securely via Razorpay Test Mode, and tracking kitchen/delivery status live.
+1. **Customer (`role: 'user'`):** Hungry local diners in Kolkata / North Dumdum ordering signature 2X-topping pizzas or crafting custom pizzas across 4 steps, paying securely via Stripe Checkout, and tracking kitchen/delivery status live.
 2. **Store Admin (`role: 'admin'`):** Kitchen & store manager operating from an isolated Admin Portal to monitor ingredient stock levels (Bases, Sauces, Cheeses, Vegetables), restock items, receive automated low-stock email alerts, and advance active orders through kitchen stages.
 
 ---
@@ -57,12 +57,12 @@
   - Supports choosing service option (`Delivery`, `Takeaway`, `Dine-in`, `On-site services`) and delivery address/notes.
   - Live summary card displays chosen ingredients, itemized breakdown, and running INR total.
 
-### US-5: Server-Authoritative Razorpay Checkout & Verification
-- **Story:** As a customer, I want to pay via Razorpay Test Mode and have my order confirmed only after server-side signature verification.
+### US-5: Server-Authoritative Stripe Checkout & Verification
+- **Story:** As a customer, I want to pay via Stripe Checkout and have my order confirmed only after server-side session verification or signed Stripe webhook confirmation.
 - **Acceptance Criteria:**
-  - `POST /api/orders/create-checkout` recalculates total strictly from MongoDB `InventoryItem.pricePaise` values (never trusting client totals), verifies `stock >= requiredQty` for every ingredient, creates a Razorpay order, and saves a `pending` `Order` with `razorpayOrderId`.
-  - `POST /api/payments/verify` scopes lookup by `{ _id: orderId, user: req.user.id }`, verifies HMAC-SHA256 over `order.razorpayOrderId + "|" + razorpay_payment_id` with `crypto.timingSafeEqual`, and invokes idempotent `confirmPaidOrder()`.
-  - `POST /api/payments/webhook` accepts raw JSON body, verifies `X-Razorpay-Signature` against `RAZORPAY_WEBHOOK_SECRET`, and calls `confirmPaidOrder()` on `payment.captured`.
+  - `POST /api/orders/create-checkout` recalculates total strictly from MongoDB `InventoryItem.pricePaise` values (never trusting client totals), verifies `stock >= requiredQty` for every ingredient, creates an idempotent Stripe Checkout Session, and saves a `pending` `Order` with `stripeSessionId`.
+  - `POST /api/payments/verify` scopes lookup by `{ _id: orderId, user: req.user.id }`, verifies `sessionId === order.stripeSessionId`, retrieves the session from Stripe (`payment_status === 'paid'`, exact `amount_total` & `currency === 'inr'`), and invokes idempotent `confirmPaidOrder()` (auto-refunding via `stripe.refunds.create` if concurrent traffic exhausted stock).
+  - `POST /api/payments/webhook` accepts raw JSON body, verifies `Stripe-Signature` via `Stripe.webhooks.constructEvent`, deduplicates `event.id` via `WebhookEvent`, and processes `checkout.session.completed`, `checkout.session.expired`, `payment_intent.payment_failed`, and `charge.refunded`.
 
 ### US-6: Atomic & Idempotent Inventory Deduction
 - **Story:** As a store owner, I need stock levels to decrement reliably once per paid order without race conditions or double-deduction.

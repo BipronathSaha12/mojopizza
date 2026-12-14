@@ -17,7 +17,7 @@
 | Path | Page Component | Purpose |
 |---|---|---|
 | `/build` | `PizzaBuilderPage` | 4-step Custom Pizza Builder (supports preset customization & mobile sticky bar) |
-| `/checkout` | `CheckoutPage` | Itemized order summary, service option (`Delivery`, `Takeaway`, `Dine-in`, `On-site services`), Razorpay modal / Local Sandbox |
+| `/checkout` | `CheckoutPage` | Itemized order summary, service option (`Delivery`, `Takeaway`, `Dine-in`, `On-site services`), Stripe Hosted Checkout redirect + return verification / Local Stripe Sandbox |
 | `/orders` | `MyOrdersPage` | Live Socket.io 4-stage tracker, Admin Approval Kitchen Token & Printable Receipt modal, Delivered Green Signal & 5-star Review form |
 
 ### Protected Admin Routes (`ProtectedRoute allowedRoles={['admin']}`)
@@ -37,11 +37,11 @@
   - `loginCustomer(email, password)` → calls `POST /api/auth/login`
   - `loginAdmin(email, password)` → calls `POST /api/auth/admin/login`
   - `register(payload)` → calls `POST /api/auth/register`
-  - `logout()` → clears token, user, and disconnects active sockets.
+  - `logout()` → clears token, user, and dispatches `mojo:auth-logout` so `CartContext` clears persisted cart state.
 
 ### `CartContext` (`client/src/context/CartContext.jsx`)
 - **State:** `items` (array of pizza items, each carrying `{ id, type: 'signature' | 'custom', name, varietyId?, base, sauce, cheese, vegetables[], quantity, unitPricePaise }`), `serviceType` (`'Delivery' | 'Takeaway' | 'Dine-in' | 'On-site services'`), `deliveryAddress`, `notes`.
-- **Persistence:** Synced to `localStorage` (`mojo_pizza_cart`) so page reloads before checkout do not lose selections.
+- **Persistence:** Synced to `localStorage` (`mojo_pizza_cart_v1`) so page reloads before checkout do not lose selections; automatically cleared on `mojo:auth-logout`.
 - **Note on Authority:** Display prices are strictly informational; `POST /api/orders/create-checkout` computes the authoritative total in paise on the server.
 - **Methods:** `addItem(item)`, `removeItem(id)`, `updateQuantity(id, qty)`, `clearCart()`, `setServiceType`, `setDeliveryAddress`, `setNotes`.
 

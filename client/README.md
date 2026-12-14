@@ -14,7 +14,7 @@ React 18, Vite 6, React Router 7, Tailwind CSS 3, Axios, and Socket.io Client si
 Copy `.env.example` to `.env` and configure:
 - `VITE_API_URL` — Backend REST API base URL (default `http://localhost:5000/api`)
 - `VITE_SOCKET_URL` — Backend Socket.io server URL (default `http://localhost:5000`)
-- `VITE_RAZORPAY_KEY_ID` — Razorpay public Key ID (`rzp_test_...` / `rzp_live_...`)
+- `VITE_STRIPE_PUBLISHABLE_KEY` — Stripe public Publishable Key (`pk_test_...` / `pk_live_...`)
 
 ## Deployment
 Configured for SPA client-side routing on Vercel ([vercel.json](./vercel.json)) and Netlify ([public/_redirects](./public/_redirects)).
