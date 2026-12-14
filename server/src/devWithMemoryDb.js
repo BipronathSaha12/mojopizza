@@ -6,11 +6,14 @@ import { logMailStartupStatus } from './config/mail.js';
 import { createApp } from './app.js';
 import { initSocketServer } from './sockets/index.js';
 import { startLowStockCron } from './jobs/lowStockCron.js';
+import Order from './models/Order.js';
+import WebhookEvent from './models/WebhookEvent.js';
 import { seedDatabase } from './seeds/seedAdminAndInventory.js';
 
 async function bootstrap() {
   const { memoryServer } = await connectLocalOrMemoryDb();
   const seedSummary = await seedDatabase();
+  await Promise.all([Order.syncIndexes(), WebhookEvent.syncIndexes()]);
   console.log('[Seed] Database ready:', seedSummary);
   await logMailStartupStatus();
 

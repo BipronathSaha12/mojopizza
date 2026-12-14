@@ -124,9 +124,14 @@ const orderSchema = new mongoose.Schema(
       type: String,
       default: 'INR',
     },
+    paymentProvider: {
+      type: String,
+      enum: ['stripe', 'stripe_sandbox'],
+      default: 'stripe',
+    },
     paymentStatus: {
       type: String,
-      enum: ['pending', 'paid', 'failed'],
+      enum: ['pending', 'paid', 'failed', 'refunded'],
       default: 'pending',
     },
     inventoryDeducted: {
@@ -138,14 +143,25 @@ const orderSchema = new mongoose.Schema(
       enum: ORDER_STATUSES,
       default: 'Order Received',
     },
-    razorpayOrderId: {
+    stripeSessionId: {
       type: String,
       required: true,
-      unique: true,
     },
-    razorpayPaymentId: {
+    stripePaymentIntentId: {
+      type: String,
+      default: undefined,
+    },
+    stripeRefundId: {
       type: String,
       default: null,
+    },
+    refundedAt: {
+      type: Date,
+      default: null,
+    },
+    expiresAt: {
+      type: Date,
+      default: () => new Date(Date.now() + 30 * 60 * 1000),
     },
     paymentMethod: {
       type: String,
@@ -193,6 +209,20 @@ orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1, orderStatus: 1, createdAt: -1 });
 orderSchema.index({ 'review.rating': 1, 'review.createdAt': -1 });
 orderSchema.index({ createdAt: -1 });
+orderSchema.index(
+  { stripeSessionId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { stripeSessionId: { $type: 'string' } },
+  }
+);
+orderSchema.index(
+  { stripePaymentIntentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { stripePaymentIntentId: { $type: 'string' } },
+  }
+);
 
 const Order = mongoose.model('Order', orderSchema);
 export default Order;

@@ -41,14 +41,13 @@ export const createCheckoutSchema = z
 
 export const verifyPaymentSchema = z.object({
   orderId: objectIdSchema,
-  razorpay_payment_id: z
+  sessionId: z
     .string()
     .trim()
-    .regex(/^pay_[A-Za-z0-9_]{4,40}$/, 'Invalid Razorpay payment ID format'),
-  razorpay_signature: z
-    .string()
-    .trim()
-    .regex(/^[a-f0-9]{64}$/i, 'Invalid Razorpay signature format'),
+    .regex(
+      /^cs_(test|live|sim|demo)_[A-Za-z0-9_]{8,140}$/,
+      'Invalid Stripe Checkout Session ID format'
+    ),
 });
 
 export const markFailedPaymentSchema = z.object({
@@ -59,7 +58,7 @@ export const markFailedPaymentSchema = z.object({
 export const devSimulatePaymentSchema = z.object({
   orderId: objectIdSchema,
   outcome: z.enum(['success', 'failure']).default('success'),
-  method: z.enum(['upi', 'card', 'netbanking']).default('upi'),
+  method: z.enum(['card', 'link', 'upi']).default('card'),
 });
 
 export const submitReviewSchema = z.object({

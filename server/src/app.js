@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import env from './config/env.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
-import { handleRazorpayWebhook } from './controllers/paymentController.js';
+import { handleStripeWebhook } from './controllers/paymentController.js';
 import authRoutes from './routes/authRoutes.js';
 import inventoryRoutes from './routes/inventoryRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
@@ -25,11 +25,11 @@ export function createApp() {
     })
   );
 
-  // Raw-body Razorpay webhook MUST be mounted BEFORE express.json()
+  // Raw-body Stripe webhook MUST be mounted BEFORE express.json() and rate limiters
   app.post(
     '/api/payments/webhook',
     express.raw({ type: 'application/json', limit: '256kb' }),
-    handleRazorpayWebhook
+    handleStripeWebhook
   );
 
   app.use(express.json({ limit: '100kb' }));

@@ -16,6 +16,8 @@ const env = {
   port: Number(process.env.PORT) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   mongoUri: process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/pizzaburg_wari',
+  mongoMaxPoolSize: Number(process.env.MONGO_MAX_POOL_SIZE) || 100,
+  mongoMinPoolSize: Number(process.env.MONGO_MIN_POOL_SIZE) || 5,
   clientUrl: rawClientUrls[0] || 'http://localhost:5173',
   clientOrigins: rawClientUrls.length ? rawClientUrls : ['http://localhost:5173'],
   jwtSecret:
@@ -24,11 +26,9 @@ const env = {
       ? ''
       : 'dev_only_fallback_jwt_secret_change_in_production_64chars'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  razorpayKeyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_replace_me',
-  razorpayKeySecret:
-    process.env.RAZORPAY_KEY_SECRET || 'replace_with_razorpay_test_secret',
-  razorpayWebhookSecret:
-    process.env.RAZORPAY_WEBHOOK_SECRET || 'replace_with_razorpay_webhook_secret',
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY || 'sk_test_replace_me',
+  stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || 'pk_test_replace_me',
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || 'whsec_replace_me',
   mailProvider: (process.env.MAIL_PROVIDER || 'auto').toLowerCase(),
   resendApiKey: process.env.RESEND_API_KEY || '',
   smtpHost: process.env.SMTP_HOST || 'smtp.ethereal.email',
@@ -62,20 +62,24 @@ if (env.nodeEnv === 'production') {
     );
   }
 
-  const hasRazorpayKeys =
-    Boolean(env.razorpayKeyId) &&
-    !env.razorpayKeyId.includes('replace_me') &&
-    Boolean(env.razorpayKeySecret) &&
-    !env.razorpayKeySecret.includes('replace_with');
+  const validStripeKey =
+    /^(sk|rk)_(live|test)_[A-Za-z0-9]+/.test(env.stripeSecretKey) &&
+    !env.stripeSecretKey.includes('replace_me');
 
-  if (
-    hasRazorpayKeys &&
-    (!env.razorpayWebhookSecret ||
-      env.razorpayWebhookSecret.length < 16 ||
-      env.razorpayWebhookSecret.includes('replace_with'))
-  ) {
+  if (!validStripeKey) {
     throw new Error(
-      'Production boot aborted: RAZORPAY_WEBHOOK_SECRET must be configured and not a placeholder when Razorpay is enabled.'
+      'Production boot aborted: STRIPE_SECRET_KEY must be a valid Stripe secret key and not a placeholder.'
+    );
+  }
+
+  const validWebhookSecret =
+    env.stripeWebhookSecret.startsWith('whsec_') &&
+    env.stripeWebhookSecret.length >= 16 &&
+    !env.stripeWebhookSecret.includes('replace_me');
+
+  if (!validWebhookSecret) {
+    throw new Error(
+      'Production boot aborted: STRIPE_WEBHOOK_SECRET must be a valid whsec_ secret in production.'
     );
   }
 }

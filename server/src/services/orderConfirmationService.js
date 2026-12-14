@@ -37,7 +37,7 @@ function isStandaloneMongoTxnError(err) {
 
 async function applyOrderClaimAndStockDeduction({
   orderId,
-  razorpayPaymentId,
+  stripePaymentIntentId,
   paymentMethod = null,
   session = null,
 }) {
@@ -45,11 +45,14 @@ async function applyOrderClaimAndStockDeduction({
 
   const existingOrder = await Order.findById(
     orderId,
-    'orderNumber inventoryDeducted',
+    'orderNumber inventoryDeducted paymentStatus',
     session ? { session } : undefined
   );
   if (!existingOrder) {
     throw new AppError('Order not found.', 404);
+  }
+  if (existingOrder.paymentStatus === 'refunded') {
+    throw new AppError('Order was already refunded and cannot be confirmed.', 409);
   }
   if (existingOrder.inventoryDeducted) {
     const fullExisting = await Order.findById(
@@ -63,12 +66,12 @@ async function applyOrderClaimAndStockDeduction({
   const receiptNumber = `RCPT-${existingOrder.orderNumber.replace('MOJO-', '')}`;
 
   const claimedOrder = await Order.findOneAndUpdate(
-    { _id: orderId, inventoryDeducted: false },
+    { _id: orderId, inventoryDeducted: false, paymentStatus: { $ne: 'refunded' } },
     {
       $set: {
         paymentStatus: 'paid',
         inventoryDeducted: true,
-        razorpayPaymentId,
+        ...(stripePaymentIntentId ? { stripePaymentIntentId } : {}),
         ...(paymentMethod ? { paymentMethod } : {}),
         receiptNumber,
         paymentFailureReason: null,
@@ -95,16 +98,19 @@ async function applyOrderClaimAndStockDeduction({
   try {
     for (const [itemId, qty] of ingredientTotals) {
       const updatedItem = await InventoryItem.findOneAndUpdate(
-        { _id: itemId, stock: { $gte: qty } },
+        { _id: itemId, isAvailable: true, stock: { $gte: qty } },
         { $inc: { stock: -qty } },
         queryOpts
       );
 
       if (!updatedItem) {
-        throw new AppError(
+        const stockErr = new AppError(
           `Insufficient stock for ingredient ${itemId} while confirming order.`,
           409
         );
+        stockErr.isStockShortage = true;
+        stockErr.shortageItemId = itemId;
+        throw stockErr;
       }
       deducted.push([itemId, qty]);
     }
@@ -120,8 +126,10 @@ async function applyOrderClaimAndStockDeduction({
           $set: {
             paymentStatus: 'pending',
             inventoryDeducted: false,
-            razorpayPaymentId: null,
             paidAt: null,
+          },
+          $unset: {
+            stripePaymentIntentId: '',
           },
         }
       );
@@ -134,7 +142,7 @@ async function applyOrderClaimAndStockDeduction({
 
 export async function confirmPaidOrder({
   orderId,
-  razorpayPaymentId,
+  stripePaymentIntentId,
   paymentMethod = null,
   io = null,
 }) {
@@ -145,7 +153,7 @@ export async function confirmPaidOrder({
     await session.withTransaction(async () => {
       result = await applyOrderClaimAndStockDeduction({
         orderId,
-        razorpayPaymentId,
+        stripePaymentIntentId,
         paymentMethod,
         session,
       });
@@ -154,10 +162,16 @@ export async function confirmPaidOrder({
     if (isStandaloneMongoTxnError(err)) {
       result = await applyOrderClaimAndStockDeduction({
         orderId,
-        razorpayPaymentId,
+        stripePaymentIntentId,
         paymentMethod,
         session: null,
       });
+    } else if (err?.code === 11000) {
+      const existing = await Order.findById(orderId);
+      if (existing?.inventoryDeducted) {
+        return { order: existing, alreadyProcessed: true };
+      }
+      throw new AppError('Duplicate payment intent detected.', 409);
     } else {
       throw err;
     }

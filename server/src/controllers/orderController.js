@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import env from '../config/env.js';
-import { getRazorpayClient, isRazorpayConfigured } from '../config/razorpay.js';
+import { getStripeClient } from '../config/stripe.js';
 import InventoryItem from '../models/InventoryItem.js';
 import PizzaVariety from '../models/PizzaVariety.js';
 import Order from '../models/Order.js';
@@ -143,55 +143,112 @@ export const createCheckout = asyncHandler(async (req, res) => {
     }
   }
 
+  const orderId = new mongoose.Types.ObjectId();
   const orderNumber = generateOrderNumber();
-  const razorpayClient = getRazorpayClient();
+  const stripeClient = getStripeClient();
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
 
-  let razorpayOrderId;
+  let stripeSessionId;
+  let checkoutUrl = null;
   let simulated = false;
 
-  if (razorpayClient) {
-    const rzpOrder = await razorpayClient.orders.create({
-      amount: totalPaise,
-      currency: 'INR',
-      receipt: orderNumber,
-      notes: {
-        userId: req.user.id,
-        store: 'MOJO Pizza - 2X Toppings',
+  if (stripeClient) {
+    const headerIdem = String(req.get('Idempotency-Key') || '').trim();
+    const idempotencyKey =
+      headerIdem && /^[A-Za-z0-9_-]{8,80}$/.test(headerIdem)
+        ? `chk_${req.user.id}_${headerIdem}`
+        : `chk_${orderNumber}`;
+
+    const session = await stripeClient.checkout.sessions.create(
+      {
+        mode: 'payment',
+        customer_email: req.user.email,
+        client_reference_id: orderId.toString(),
+        expires_at: Math.floor(expiresAt.getTime() / 1000),
+        line_items: builtItems.map((item) => ({
+          quantity: item.quantity,
+          price_data: {
+            currency: 'inr',
+            unit_amount: item.unitPricePaise,
+            product_data: {
+              name: item.title,
+              description: [
+                item.base.name,
+                item.sauce.name,
+                item.cheese.name,
+                ...item.vegetables.map((v) => v.name),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+                .slice(0, 400),
+            },
+          },
+        })),
+        metadata: {
+          orderId: orderId.toString(),
+          orderNumber,
+          userId: req.user.id,
+          store: 'MOJO Pizza - 2X Toppings',
+        },
+        payment_intent_data: {
+          metadata: {
+            orderId: orderId.toString(),
+            orderNumber,
+            userId: req.user.id,
+          },
+        },
+        success_url: `${env.clientUrl}/checkout?stripe_status=success&order_id=${orderId.toString()}&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${env.clientUrl}/checkout?stripe_status=canceled&order_id=${orderId.toString()}`,
       },
-    });
-    razorpayOrderId = rzpOrder.id;
+      { idempotencyKey }
+    );
+
+    stripeSessionId = session.id;
+    checkoutUrl = session.url || null;
   } else if (env.nodeEnv !== 'production') {
     simulated = true;
-    razorpayOrderId = `order_test_${crypto.randomBytes(8).toString('hex')}`;
+    stripeSessionId = `cs_sim_${crypto.randomBytes(12).toString('hex')}`;
   } else {
-    throw new AppError('Payment gateway is not configured on the server.', 503);
+    throw new AppError('Stripe payment gateway is not configured on the server.', 503);
   }
 
-  const order = await Order.create({
-    orderNumber,
-    user: req.user.id,
-    items: builtItems,
-    serviceType,
-    deliveryAddress: serviceType === 'Delivery' ? deliveryAddress : '',
-    notes,
-    totalPaise,
-    currency: 'INR',
-    paymentStatus: 'pending',
-    inventoryDeducted: false,
-    orderStatus: 'Order Received',
-    razorpayOrderId,
-  });
+  let order;
+  try {
+    order = await Order.create({
+      _id: orderId,
+      orderNumber,
+      user: req.user.id,
+      items: builtItems,
+      serviceType,
+      deliveryAddress: serviceType === 'Delivery' ? deliveryAddress : '',
+      notes,
+      totalPaise,
+      currency: 'INR',
+      paymentProvider: simulated ? 'stripe_sandbox' : 'stripe',
+      paymentStatus: 'pending',
+      inventoryDeducted: false,
+      orderStatus: 'Order Received',
+      stripeSessionId,
+      expiresAt,
+    });
+  } catch (err) {
+    if (stripeClient && stripeSessionId) {
+      await stripeClient.checkout.sessions.expire(stripeSessionId).catch(() => {});
+    }
+    throw err;
+  }
 
   res.status(201).json({
     success: true,
-    message: 'Checkout order created.',
+    message: 'Stripe checkout session created.',
     data: {
       order,
-      razorpayOrder: {
-        id: razorpayOrderId,
+      stripeCheckout: {
+        sessionId: stripeSessionId,
+        url: checkoutUrl,
         amount: totalPaise,
-        currency: 'INR',
-        keyId: env.razorpayKeyId,
+        currency: 'inr',
+        publishableKey: env.stripePublishableKey,
         simulated,
       },
     },
