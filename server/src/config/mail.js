@@ -31,7 +31,13 @@ export function isRealEmailConfigured() {
   if (env.mailProvider === 'resend') return isResendConfigured();
   if (env.mailProvider === 'brevo') return isBrevoConfigured();
   if (env.mailProvider === 'smtp') return isSmtpConfigured();
-  if (env.mailProvider === 'ethereal' || env.mailProvider === 'json') return false;
+  if (
+    env.mailProvider === 'ethereal' ||
+    env.mailProvider === 'json' ||
+    env.mailProvider === 'none'
+  ) {
+    return false;
+  }
   return isResendConfigured() || isBrevoConfigured() || isSmtpConfigured();
 }
 
@@ -39,7 +45,7 @@ export function resolveMailProvider() {
   if (env.mailProvider === 'resend' && isResendConfigured()) return 'resend';
   if (env.mailProvider === 'brevo' && isBrevoConfigured()) return 'brevo';
   if (env.mailProvider === 'smtp' && isSmtpConfigured()) return 'smtp';
-  if (env.mailProvider === 'json') return 'json';
+  if (env.mailProvider === 'json' || env.mailProvider === 'none') return 'json';
 
   if (env.mailProvider === 'auto') {
     if (isResendConfigured()) return 'resend';

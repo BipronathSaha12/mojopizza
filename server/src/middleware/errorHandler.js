@@ -26,7 +26,15 @@ export function errorHandler(err, req, res, _next) {
       : 'Duplicate resource conflict.';
   }
 
-  if (statusCode >= 500 && env.nodeEnv === 'production') {
+  if (statusCode >= 500) {
+    console.error(
+      `[ErrorHandler ${statusCode}] ${req.method} ${req.originalUrl}: ${message}`,
+      err.isOperational ? '' : err.stack || err
+    );
+  }
+
+  // Mask unexpected internal crashes in production, while preserving explicit operational 502/503 gateway/config notices
+  if (env.nodeEnv === 'production' && (statusCode === 500 || !err.isOperational)) {
     message = 'Internal server error';
     details = undefined;
   }

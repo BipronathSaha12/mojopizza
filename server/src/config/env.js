@@ -7,6 +7,12 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+function cleanEnvValue(value, fallback = '') {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return fallback;
+  return trimmed.replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
 const rawClientUrls = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map((u) => u.trim().replace(/\/+$/, ''))
@@ -29,18 +35,19 @@ const env = {
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || 'sk_test_replace_me',
   stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || 'pk_test_replace_me',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || 'whsec_replace_me',
-  mailProvider: (process.env.MAIL_PROVIDER || 'auto').toLowerCase(),
-  resendApiKey: process.env.RESEND_API_KEY || '',
-  brevoApiKey: process.env.BREVO_API_KEY || '',
-  smtpService: process.env.SMTP_SERVICE || '',
-  smtpHost: process.env.SMTP_HOST || 'smtp.ethereal.email',
+  mailProvider: cleanEnvValue(process.env.MAIL_PROVIDER, 'auto').toLowerCase(),
+  resendApiKey: cleanEnvValue(process.env.RESEND_API_KEY),
+  brevoApiKey: cleanEnvValue(process.env.BREVO_API_KEY),
+  smtpService: cleanEnvValue(process.env.SMTP_SERVICE),
+  smtpHost: cleanEnvValue(process.env.SMTP_HOST, 'smtp.ethereal.email'),
   smtpPort: Number(process.env.SMTP_PORT) || 587,
   smtpSecure: process.env.SMTP_SECURE === 'true',
-  smtpUser: process.env.SMTP_USER || '',
-  smtpPass: process.env.SMTP_PASS || '',
-  emailFrom:
-    process.env.EMAIL_FROM ||
-    '"MOJO Pizza - 2X Toppings" <no-reply@mojopizza.local>',
+  smtpUser: cleanEnvValue(process.env.SMTP_USER),
+  smtpPass: cleanEnvValue(process.env.SMTP_PASS),
+  emailFrom: cleanEnvValue(
+    process.env.EMAIL_FROM,
+    'MOJO Pizza - 2X Toppings <no-reply@mojopizza.local>'
+  ),
   emailCooldownSeconds: Number(process.env.EMAIL_COOLDOWN_SECONDS ?? 60),
   autoVerifyWhenNoMail: process.env.AUTO_VERIFY_WHEN_NO_MAIL === 'true',
   autoSeedOnBoot: process.env.AUTO_SEED_ON_BOOT !== 'false',

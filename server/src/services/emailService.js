@@ -53,7 +53,14 @@ async function sendViaResend({ to, subject, html, text }) {
 
   if (!response.ok) {
     const errText = await response.text();
-    const error = new Error(`Resend API error (${response.status}): ${errText}`);
+    let detail = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      detail = parsed?.message || errText;
+    } catch {
+      // keep raw text
+    }
+    const error = new Error(`Resend API error (${response.status}): ${detail}`);
     error.retryable = response.status === 429 || response.status >= 500;
     throw error;
   }
