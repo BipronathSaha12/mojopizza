@@ -11,6 +11,13 @@ export function isResendConfigured() {
   );
 }
 
+export function isBrevoConfigured() {
+  return (
+    Boolean(env.brevoApiKey) &&
+    !env.brevoApiKey.includes('replace_with')
+  );
+}
+
 export function isSmtpConfigured() {
   return (
     Boolean(env.smtpUser) &&
@@ -22,18 +29,21 @@ export function isSmtpConfigured() {
 
 export function isRealEmailConfigured() {
   if (env.mailProvider === 'resend') return isResendConfigured();
+  if (env.mailProvider === 'brevo') return isBrevoConfigured();
   if (env.mailProvider === 'smtp') return isSmtpConfigured();
   if (env.mailProvider === 'ethereal' || env.mailProvider === 'json') return false;
-  return isResendConfigured() || isSmtpConfigured();
+  return isResendConfigured() || isBrevoConfigured() || isSmtpConfigured();
 }
 
 export function resolveMailProvider() {
   if (env.mailProvider === 'resend' && isResendConfigured()) return 'resend';
+  if (env.mailProvider === 'brevo' && isBrevoConfigured()) return 'brevo';
   if (env.mailProvider === 'smtp' && isSmtpConfigured()) return 'smtp';
   if (env.mailProvider === 'json') return 'json';
 
   if (env.mailProvider === 'auto') {
     if (isResendConfigured()) return 'resend';
+    if (isBrevoConfigured()) return 'brevo';
     if (isSmtpConfigured()) return 'smtp';
   }
 
@@ -43,8 +53,8 @@ export function resolveMailProvider() {
 export async function getMailTransporter() {
   const provider = resolveMailProvider();
 
-  if (provider === 'resend') {
-    return { transporter: null, mode: 'resend' };
+  if (provider === 'resend' || provider === 'brevo') {
+    return { transporter: null, mode: provider };
   }
 
   if (cachedTransporter && cachedTransportMode === provider) {
@@ -52,19 +62,31 @@ export async function getMailTransporter() {
   }
 
   if (provider === 'smtp') {
+    const isGmail =
+      env.smtpService.toLowerCase() === 'gmail' ||
+      env.smtpHost.toLowerCase().includes('gmail');
+    const smtpPass = isGmail ? env.smtpPass.replace(/\s+/g, '') : env.smtpPass;
+
     // Pooled SMTP prevents opening a fresh TLS handshake for every user request under load
     cachedTransporter = nodemailer.createTransport({
-      host: env.smtpHost,
-      port: env.smtpPort,
-      secure: env.smtpSecure,
+      ...(env.smtpService
+        ? { service: env.smtpService }
+        : {
+            host: env.smtpHost,
+            port: env.smtpPort,
+            secure: env.smtpSecure,
+          }),
       pool: true,
       maxConnections: 5,
       maxMessages: 100,
       rateDelta: 1000,
       rateLimit: 10,
+      connectionTimeout: 6000,
+      greetingTimeout: 6000,
+      socketTimeout: 10000,
       auth: {
         user: env.smtpUser,
-        pass: env.smtpPass,
+        pass: smtpPass,
       },
     });
     cachedTransportMode = 'smtp';
@@ -108,6 +130,11 @@ export async function logMailStartupStatus() {
     return;
   }
 
+  if (provider === 'brevo') {
+    console.info('[Mail] Transactional email ready via Brevo HTTPS API (port 443).');
+    return;
+  }
+
   if (provider === 'smtp') {
     try {
       const { transporter } = await getMailTransporter();
@@ -116,12 +143,14 @@ export async function logMailStartupStatus() {
         `[Mail] Pooled SMTP verified (${env.smtpHost}:${env.smtpPort} as ${env.smtpUser}).`
       );
     } catch (err) {
-      console.error(`[Mail] SMTP verification failed: ${err.message}`);
+      console.error(
+        `[Mail] SMTP verification failed (${err.message}). If deploying on Render Free Tier where outbound SMTP ports 587/465 are blocked, use BREVO_API_KEY or RESEND_API_KEY over HTTPS.`
+      );
     }
     return;
   }
 
   console.warn(
-    '[Mail] Production mail provider NOT configured (set RESEND_API_KEY or SMTP_USER/SMTP_PASS in server/.env). Emails will NOT reach real user inboxes.'
+    '[Mail] Production mail provider NOT configured (set BREVO_API_KEY, RESEND_API_KEY, or SMTP_USER/SMTP_PASS).'
   );
 }

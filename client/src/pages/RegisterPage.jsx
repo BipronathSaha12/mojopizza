@@ -35,6 +35,7 @@ export default function RegisterPage() {
       setResult({
         message: res.message,
         email: res.data?.user?.email || form.email,
+        autoVerified: Boolean(res.data?.autoVerified),
         delivery: res.data?.delivery || { transport: 'json' },
       });
     } catch (err) {
@@ -65,7 +66,9 @@ export default function RegisterPage() {
     }
   };
 
+  const isAutoVerified = Boolean(result?.autoVerified);
   const isRealSmtp =
+    isAutoVerified ||
     result?.delivery?.transport === 'smtp' ||
     result?.delivery?.transport === 'resend';
   const previewUrl = result?.delivery?.previewUrl;
@@ -107,18 +110,22 @@ export default function RegisterPage() {
               {result.message}
             </p>
 
-            {isRealSmtp ? (
+            {isAutoVerified ? (
+              <p className="text-xs text-[#166534]">
+                Account <strong>{result.email}</strong> is active and ready for checkout.
+              </p>
+            ) : isRealSmtp ? (
               <p className="text-xs text-[#166534] inline-flex items-center gap-1 justify-center">
                 <Mail className="w-3.5 h-3.5" />
                 Sent to <strong>{result.email}</strong>. Check your Inbox &amp; Spam folder.
               </p>
-            ) : (
+            ) : import.meta.env.DEV ? (
               <div className="text-xs text-[#78350F] space-y-2 text-left bg-white/70 rounded-xl p-3 border border-[#FDE68A]">
                 <p>
                   <strong>Local Dev Test Inbox Active:</strong> Click below to open your
                   Ethereal verification email and activate{' '}
                   <strong>{result.email}</strong> right away. (To send to real personal
-                  inboxes, add your Brevo or Gmail SMTP credentials in{' '}
+                  inboxes, add your Brevo, Resend, or Gmail SMTP credentials in{' '}
                   <code>server/.env</code>.)
                 </p>
                 {previewUrl ? (
@@ -134,34 +141,51 @@ export default function RegisterPage() {
                 ) : (
                   <p>
                     Check the backend server terminal for{' '}
-                    <code>[Mail Dev Link] Verify URL</code>, or configure real SMTP (e.g.
-                    Brevo / Gmail App Password) in <code>server/.env</code>.
+                    <code>[Mail Dev Link] Verify URL</code>, or configure real SMTP/Resend
+                    credentials in <code>server/.env</code>.
                   </p>
                 )}
               </div>
+            ) : (
+              <p className="text-xs text-[#78350F]">
+                Verification email delivery is currently unavailable. Please contact support
+                or try again shortly.
+              </p>
             )}
 
             {resendNote && (
               <p className="text-xs font-medium text-[#1F1715]">{resendNote}</p>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                disabled={resending}
-                onClick={handleResend}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#EADCD0] bg-white hover:bg-[#FAF1E6] text-xs font-semibold text-[#1F1715] disabled:opacity-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {resending ? 'Sending...' : 'Resend Verification'}
-              </button>
-              <Link
-                to="/login"
-                className="inline-block px-5 py-2 rounded-xl bg-[#B91C1C] text-white text-xs font-semibold"
-              >
-                Go to Sign In
-              </Link>
-            </div>
+            {!isAutoVerified && (
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={resending}
+                  onClick={handleResend}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#EADCD0] bg-white hover:bg-[#FAF1E6] text-xs font-semibold text-[#1F1715] disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {resending ? 'Sending...' : 'Resend Verification'}
+                </button>
+                <Link
+                  to="/login"
+                  className="inline-block px-5 py-2 rounded-xl bg-[#B91C1C] text-white text-xs font-semibold"
+                >
+                  Go to Sign In
+                </Link>
+              </div>
+            )}
+            {isAutoVerified && (
+              <div className="pt-2">
+                <Link
+                  to="/login"
+                  className="inline-block px-5 py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold"
+                >
+                  Sign In Now
+                </Link>
+              </div>
+            )}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">

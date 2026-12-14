@@ -12,6 +12,9 @@ process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_replace_me';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret_for_automated_suite_123456';
 process.env.ADMIN_SEED_EMAIL = 'admin@pizzaburgwari.com';
 process.env.ADMIN_SEED_PASSWORD = 'Admin@Wari2026!';
+process.env.MAIL_PROVIDER = 'json';
+process.env.RESEND_API_KEY = 'replace_with_resend_api_key';
+process.env.BREVO_API_KEY = 'replace_with_brevo_api_key';
 process.env.SMTP_USER = 'replace_with_smtp_user';
 process.env.SMTP_PASS = 'replace_with_smtp_pass';
 
@@ -69,7 +72,7 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
 
   it('seeds admin, 5 bases, 5 sauces, 4 cheeses, 8 vegetables & varieties idempotently', async () => {
     const first = await seedDatabase({ resetStock: true });
-    const second = await seedDatabase();
+    const second = await seedDatabase({ preserveExistingPasswords: true });
     assert.equal(first.inventoryCount, 22);
     assert.equal(second.inventoryCount, 22);
     assert.equal(second.varietyCount, 8);

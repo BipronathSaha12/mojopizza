@@ -31,6 +31,8 @@ const env = {
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || 'whsec_replace_me',
   mailProvider: (process.env.MAIL_PROVIDER || 'auto').toLowerCase(),
   resendApiKey: process.env.RESEND_API_KEY || '',
+  brevoApiKey: process.env.BREVO_API_KEY || '',
+  smtpService: process.env.SMTP_SERVICE || '',
   smtpHost: process.env.SMTP_HOST || 'smtp.ethereal.email',
   smtpPort: Number(process.env.SMTP_PORT) || 587,
   smtpSecure: process.env.SMTP_SECURE === 'true',
@@ -40,6 +42,10 @@ const env = {
     process.env.EMAIL_FROM ||
     '"MOJO Pizza - 2X Toppings" <no-reply@mojopizza.local>',
   emailCooldownSeconds: Number(process.env.EMAIL_COOLDOWN_SECONDS ?? 60),
+  autoVerifyWhenNoMail: process.env.AUTO_VERIFY_WHEN_NO_MAIL === 'true',
+  autoSeedOnBoot: process.env.AUTO_SEED_ON_BOOT !== 'false',
+  seedDemoData:
+    process.env.NODE_ENV !== 'production' || process.env.SEED_DEMO_DATA === 'true',
   adminAlertEmail: process.env.ADMIN_ALERT_EMAIL || 'admin@pizzaburgwari.com',
   lowStockCronSchedule: process.env.LOW_STOCK_CRON_SCHEDULE || '*/15 * * * *',
   adminSeedEmail: process.env.ADMIN_SEED_EMAIL || 'admin@pizzaburgwari.com',

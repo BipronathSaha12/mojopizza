@@ -32,6 +32,38 @@ export const register = asyncHandler(async (req, res) => {
     throw new AppError('An account with this email already exists.', 409);
   }
 
+  const realMailActive = isRealEmailConfigured();
+  const shouldAutoVerify =
+    env.nodeEnv === 'production' && !realMailActive && env.autoVerifyWhenNoMail;
+
+  if (env.nodeEnv === 'production' && !realMailActive && !shouldAutoVerify) {
+    throw new AppError(
+      'Email verification service is not configured on the server yet. Please configure RESEND_API_KEY or SMTP credentials.',
+      503
+    );
+  }
+
+  if (shouldAutoVerify) {
+    const user = await User.create({
+      name,
+      email,
+      password,
+      phone,
+      role: 'user',
+      isVerified: true,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Account created and activated! You can sign in immediately.',
+      data: {
+        user: sanitizeUser(user),
+        autoVerified: true,
+        delivery: { transport: 'auto_verified' },
+      },
+    });
+  }
+
   const { rawToken, tokenHash, expiresAt } = generateVerificationToken(
     24 * 60 * 60 * 1000
   );
@@ -60,22 +92,25 @@ export const register = asyncHandler(async (req, res) => {
     // Roll back un-emailed user so they are not locked out with 409 on retry
     await User.deleteOne({ _id: user._id });
     throw new AppError(
-      `Failed to send verification email: ${err.message}. Check mail settings in server/.env.`,
+      `Failed to send verification email: ${err.message}. Check server mail configuration.`,
       502
     );
   }
 
-  const isDevMockMail = !isRealEmailConfigured() && env.nodeEnv === 'development';
+  const isDevMockMail = !realMailActive && env.nodeEnv === 'development';
   const isRealDelivered =
-    delivery.transport === 'smtp' || delivery.transport === 'resend';
+    delivery.transport === 'smtp' ||
+    delivery.transport === 'resend' ||
+    delivery.transport === 'brevo';
 
-  res.status(201).json({
+  return res.status(201).json({
     success: true,
     message: isRealDelivered
       ? `Verification link sent to ${user.email}. Please check your inbox (and spam folder).`
-      : 'Account created, but no production mail provider is configured in server/.env yet.',
+      : 'Account created in local dev mode. Use the Ethereal preview link or console log to verify.',
     data: {
       user: sanitizeUser(user),
+      autoVerified: false,
       delivery: {
         transport: delivery.transport,
         ...(isDevMockMail && delivery.previewUrl
@@ -120,6 +155,24 @@ export const resendVerification = asyncHandler(async (req, res) => {
     );
   }
 
+  if (env.nodeEnv === 'production' && !isRealEmailConfigured()) {
+    if (env.autoVerifyWhenNoMail) {
+      user.isVerified = true;
+      user.verificationTokenHash = undefined;
+      user.verificationTokenExpires = undefined;
+      await user.save();
+      return res.status(200).json({
+        success: true,
+        message: 'Your account has been activated! You can sign in now.',
+        data: { autoVerified: true, delivery: { transport: 'auto_verified' } },
+      });
+    }
+    throw new AppError(
+      'Email verification service is not configured on the server yet. Please configure RESEND_API_KEY or SMTP credentials.',
+      503
+    );
+  }
+
   const { rawToken, tokenHash, expiresAt } = generateVerificationToken(
     24 * 60 * 60 * 1000
   );
@@ -140,20 +193,22 @@ export const resendVerification = asyncHandler(async (req, res) => {
     user.lastVerificationEmailSentAt = previousCooldown;
     await user.save();
     throw new AppError(
-      `Failed to send verification email: ${err.message}. Check mail settings in server/.env.`,
+      `Failed to send verification email: ${err.message}. Check server mail configuration.`,
       502
     );
   }
 
   const isDevMockMail = !isRealEmailConfigured() && env.nodeEnv === 'development';
   const isRealDelivered =
-    delivery.transport === 'smtp' || delivery.transport === 'resend';
+    delivery.transport === 'smtp' ||
+    delivery.transport === 'resend' ||
+    delivery.transport === 'brevo';
 
   return res.status(200).json({
     success: true,
     message: isRealDelivered
       ? `A fresh verification link was sent to ${user.email}.`
-      : 'Generated new verification email, but no production mail provider is configured in server/.env yet.',
+      : 'Generated new verification email in local dev mode.',
     data: {
       delivery: {
         transport: delivery.transport,
@@ -258,6 +313,13 @@ export const adminLogin = asyncHandler(async (req, res) => {
 });
 
 export const forgotPassword = asyncHandler(async (req, res) => {
+  if (env.nodeEnv === 'production' && !isRealEmailConfigured()) {
+    throw new AppError(
+      'Password reset email service is not configured on the server yet.',
+      503
+    );
+  }
+
   const { email } = req.validatedBody;
   const user = await User.findOne({ email }).select(
     '+lastPasswordResetEmailSentAt'

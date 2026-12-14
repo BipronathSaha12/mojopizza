@@ -216,46 +216,78 @@ export const SEED_INVENTORY_ITEMS = [
   },
 ];
 
-export async function seedDatabase({ resetStock = false } = {}) {
+export async function seedDatabase({
+  resetStock = false,
+  preserveExistingPasswords = false,
+} = {}) {
   const [adminPasswordHash, demoCustomerPasswordHash] = await Promise.all([
     bcrypt.hash(env.adminSeedPassword, 12),
     bcrypt.hash(env.demoCustomerPassword, 12),
   ]);
 
-  const admin = await User.findOneAndUpdate(
-    { email: env.adminSeedEmail.toLowerCase() },
-    {
-      $set: {
-        name: 'MOJO Pizza Store Admin',
-        email: env.adminSeedEmail.toLowerCase(),
-        password: adminPasswordHash,
-        phone: '+918068172526',
-        role: 'admin',
-        isVerified: true,
-      },
-    },
-    { upsert: true, returnDocument: 'after' }
-  );
+  const adminEmail = env.adminSeedEmail.toLowerCase();
+  const adminUpdate = preserveExistingPasswords
+    ? {
+        $set: {
+          role: 'admin',
+          isVerified: true,
+        },
+        $setOnInsert: {
+          name: 'MOJO Pizza Store Admin',
+          email: adminEmail,
+          password: adminPasswordHash,
+          phone: '+918068172526',
+        },
+      }
+    : {
+        $set: {
+          name: 'MOJO Pizza Store Admin',
+          email: adminEmail,
+          password: adminPasswordHash,
+          phone: '+918068172526',
+          role: 'admin',
+          isVerified: true,
+        },
+      };
 
-  const shouldSeedDemo =
-    env.nodeEnv !== 'production' || process.env.SEED_DEMO_DATA === 'true';
+  const admin = await User.findOneAndUpdate({ email: adminEmail }, adminUpdate, {
+    upsert: true,
+    returnDocument: 'after',
+  });
+
+  const shouldSeedDemo = env.seedDemoData;
 
   let demoCustomer = null;
   if (shouldSeedDemo) {
-    demoCustomer = await User.findOneAndUpdate(
-      { email: env.demoCustomerEmail.toLowerCase() },
-      {
-        $set: {
-          name: 'Aarav Sen (Demo Customer)',
-          email: env.demoCustomerEmail.toLowerCase(),
-          password: demoCustomerPasswordHash,
-          phone: '+919830012345',
-          role: 'user',
-          isVerified: true,
-        },
-      },
-      { upsert: true, returnDocument: 'after' }
-    );
+    const demoEmail = env.demoCustomerEmail.toLowerCase();
+    const demoUpdate = preserveExistingPasswords
+      ? {
+          $set: {
+            role: 'user',
+            isVerified: true,
+          },
+          $setOnInsert: {
+            name: 'Aarav Sen (Demo Customer)',
+            email: demoEmail,
+            password: demoCustomerPasswordHash,
+            phone: '+919830012345',
+          },
+        }
+      : {
+          $set: {
+            name: 'Aarav Sen (Demo Customer)',
+            email: demoEmail,
+            password: demoCustomerPasswordHash,
+            phone: '+919830012345',
+            role: 'user',
+            isVerified: true,
+          },
+        };
+
+    demoCustomer = await User.findOneAndUpdate({ email: demoEmail }, demoUpdate, {
+      upsert: true,
+      returnDocument: 'after',
+    });
   }
 
   const itemBySlug = {};

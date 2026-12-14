@@ -61,7 +61,7 @@ export default function ForgotPasswordPage() {
             >
               <p className="font-medium">{result.message}</p>
 
-              {!result.smtpConfigured && (
+              {!result.smtpConfigured && import.meta.env.DEV && (
                 <div className="text-xs space-y-2 bg-white/70 rounded-xl p-3 border border-[#FDE68A]">
                   <p className="flex items-start gap-1.5">
                     <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />

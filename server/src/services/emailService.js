@@ -20,6 +20,21 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function parseSenderAddress(rawFrom) {
+  const str = String(rawFrom || '').trim();
+  const match = str.match(/^(.*?)\s*<([^>]+)>$/);
+  if (match) {
+    return {
+      name: match[1].replace(/^["']|["']$/g, '').trim() || 'MOJO Pizza - 2X Toppings',
+      email: match[2].trim(),
+    };
+  }
+  return {
+    name: 'MOJO Pizza - 2X Toppings',
+    email: str || 'no-reply@mojopizza.local',
+  };
+}
+
 async function sendViaResend({ to, subject, html, text }) {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -47,6 +62,41 @@ async function sendViaResend({ to, subject, html, text }) {
   return {
     messageId: data.id,
     transport: 'resend',
+    previewUrl: null,
+  };
+}
+
+async function sendViaBrevo({ to, subject, html, text }) {
+  const sender = parseSenderAddress(env.emailFrom);
+  const recipients = (Array.isArray(to) ? to : [to]).map((email) => ({ email }));
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': env.brevoApiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender,
+      to: recipients,
+      subject,
+      htmlContent: html,
+      textContent: text,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    const error = new Error(`Brevo API error (${response.status}): ${errText}`);
+    error.retryable = response.status === 429 || response.status >= 500;
+    throw error;
+  }
+
+  const data = await response.json();
+  return {
+    messageId: data.messageId || `brevo_${Date.now()}`,
+    transport: 'brevo',
     previewUrl: null,
   };
 }
@@ -82,14 +132,20 @@ async function dispatchMail({ to, subject, html, text }) {
     return withRetries(() => sendViaResend({ to, subject, html, text }));
   }
 
-  const info = await withRetries(() =>
-    transporter.sendMail({
-      from: env.emailFrom,
-      to,
-      subject,
-      text,
-      html,
-    })
+  if (mode === 'brevo') {
+    return withRetries(() => sendViaBrevo({ to, subject, html, text }));
+  }
+
+  const info = await withRetries(
+    () =>
+      transporter.sendMail({
+        from: env.emailFrom,
+        to,
+        subject,
+        text,
+        html,
+      }),
+    mode === 'smtp' ? 2 : 3
   );
 
   const previewUrl =

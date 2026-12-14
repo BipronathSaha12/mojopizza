@@ -5,9 +5,14 @@ import { logMailStartupStatus } from './config/mail.js';
 import { createApp } from './app.js';
 import { initSocketServer } from './sockets/index.js';
 import { startLowStockCron } from './jobs/lowStockCron.js';
+import { seedDatabase } from './seeds/seedAdminAndInventory.js';
 
 async function bootstrap() {
   await connectDB();
+  if (env.autoSeedOnBoot) {
+    const seedSummary = await seedDatabase({ preserveExistingPasswords: true });
+    console.log('[Seed] Boot database check ready:', seedSummary);
+  }
   await logMailStartupStatus();
   const app = createApp();
   const httpServer = http.createServer(app);
