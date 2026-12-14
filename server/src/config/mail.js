@@ -78,10 +78,10 @@ export async function getMailTransporter() {
       ...(env.smtpService
         ? { service: env.smtpService }
         : {
-            host: env.smtpHost,
-            port: env.smtpPort,
-            secure: env.smtpSecure,
-          }),
+          host: env.smtpHost,
+          port: env.smtpPort,
+          secure: env.smtpSecure,
+        }),
       pool: true,
       maxConnections: 5,
       maxMessages: 100,
@@ -153,6 +153,13 @@ export async function logMailStartupStatus() {
         `[Mail] SMTP verification failed (${err.message}). If deploying on Render Free Tier where outbound SMTP ports 587/465 are blocked, use BREVO_API_KEY or RESEND_API_KEY over HTTPS.`
       );
     }
+    return;
+  }
+
+  if (env.nodeEnv === 'production' && env.autoVerifyWhenNoMail) {
+    console.info(
+      `[Mail] No external mail provider configured (MAIL_PROVIDER=${env.mailProvider}); AUTO_VERIFY_WHEN_NO_MAIL=true is active for immediate customer activation.`
+    );
     return;
   }
 

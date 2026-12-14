@@ -42,12 +42,17 @@ export default function LoginPage() {
     setResendInfo(null);
     try {
       const { data } = await api.post('/auth/resend-verification', { email });
+      const autoVerified = Boolean(data.data?.autoVerified);
+      if (autoVerified) {
+        setError('');
+      }
       setResendInfo({
         message: data.message,
+        autoVerified,
         previewUrl: data.data?.delivery?.previewUrl || null,
       });
     } catch (err) {
-      setResendInfo({ message: err.message, previewUrl: null });
+      setResendInfo({ message: err.message, autoVerified: false, previewUrl: null });
     } finally {
       setResending(false);
     }
@@ -107,7 +112,13 @@ export default function LoginPage() {
           )}
 
           {resendInfo && (
-            <div className="p-3 rounded-xl bg-[#FEF3C7] text-[#78350F] text-xs space-y-1.5">
+            <div
+              className={`p-3 rounded-xl text-xs space-y-1.5 ${
+                resendInfo.autoVerified
+                  ? 'bg-[#DCFCE7] text-[#14532D]'
+                  : 'bg-[#FEF3C7] text-[#78350F]'
+              }`}
+            >
               <p>{resendInfo.message}</p>
               {resendInfo.previewUrl && (
                 <a

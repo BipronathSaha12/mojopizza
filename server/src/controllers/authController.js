@@ -24,6 +24,14 @@ function sanitizeUser(user) {
   };
 }
 
+function isAutoVerifyActive() {
+  return (
+    env.nodeEnv === 'production' &&
+    !isRealEmailConfigured() &&
+    env.autoVerifyWhenNoMail
+  );
+}
+
 export const register = asyncHandler(async (req, res) => {
   const { name, email, password, phone } = req.validatedBody;
 
@@ -33,8 +41,7 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   const realMailActive = isRealEmailConfigured();
-  const shouldAutoVerify =
-    env.nodeEnv === 'production' && !realMailActive && env.autoVerifyWhenNoMail;
+  const shouldAutoVerify = isAutoVerifyActive();
 
   if (env.nodeEnv === 'production' && !realMailActive && !shouldAutoVerify) {
     throw new AppError(
@@ -156,7 +163,7 @@ export const resendVerification = asyncHandler(async (req, res) => {
   }
 
   if (env.nodeEnv === 'production' && !isRealEmailConfigured()) {
-    if (env.autoVerifyWhenNoMail) {
+    if (isAutoVerifyActive()) {
       user.isVerified = true;
       user.verificationTokenHash = undefined;
       user.verificationTokenExpires = undefined;
@@ -261,10 +268,17 @@ export const login = asyncHandler(async (req, res) => {
   }
 
   if (!user.isVerified) {
-    throw new AppError(
-      'Please verify your email address before signing in.',
-      403
-    );
+    if (isAutoVerifyActive()) {
+      user.isVerified = true;
+      user.verificationTokenHash = undefined;
+      user.verificationTokenExpires = undefined;
+      await user.save();
+    } else {
+      throw new AppError(
+        'Please verify your email address before signing in.',
+        403
+      );
+    }
   }
 
   const token = signAuthToken(user);
@@ -315,7 +329,9 @@ export const adminLogin = asyncHandler(async (req, res) => {
 export const forgotPassword = asyncHandler(async (req, res) => {
   if (env.nodeEnv === 'production' && !isRealEmailConfigured()) {
     throw new AppError(
-      'Password reset email service is not configured on the server yet.',
+      env.autoVerifyWhenNoMail
+        ? 'Password reset emails are unavailable because no custom-domain mail provider is configured.'
+        : 'Password reset email service is not configured on the server yet.',
       503
     );
   }

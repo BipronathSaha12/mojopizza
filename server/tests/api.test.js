@@ -18,6 +18,7 @@ process.env.BREVO_API_KEY = 'replace_with_brevo_api_key';
 process.env.SMTP_USER = 'replace_with_smtp_user';
 process.env.SMTP_PASS = 'replace_with_smtp_pass';
 
+const { default: env } = await import('../src/config/env.js');
 const { connectDB, disconnectDB } = await import('../src/config/db.js');
 const { createApp } = await import('../src/app.js');
 const { initSocketServer } = await import('../src/sockets/index.js');
@@ -771,6 +772,69 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
         token: loginRes.json.data.token,
       });
       assert.equal(adminCheck.status, 403);
+    }
+  });
+
+  it('auto-verifies new signups and existing unverified users on valid login in Option A production mode', async () => {
+    const prevNodeEnv = env.nodeEnv;
+    const prevMailProvider = env.mailProvider;
+    const prevAutoVerify = env.autoVerifyWhenNoMail;
+
+    try {
+      env.nodeEnv = 'production';
+      env.mailProvider = 'none';
+      env.autoVerifyWhenNoMail = true;
+
+      // 1. New customer registration activates immediately without mail delivery
+      const regRes = await apiFetch('/api/auth/register', {
+        method: 'POST',
+        body: {
+          name: 'Option A User',
+          email: 'optiona.new@example.com',
+          password: 'Password123!',
+        },
+      });
+      assert.equal(regRes.status, 201);
+      assert.equal(regRes.json.data.autoVerified, true);
+      assert.equal(regRes.json.data.user.isVerified, true);
+
+      // 2. Legacy unverified user with wrong password stays unverified (401)
+      await User.create({
+        name: 'Legacy Unverified',
+        email: 'legacy.unverified@example.com',
+        password: 'Password123!',
+        role: 'user',
+        isVerified: false,
+      });
+
+      const wrongPassRes = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        body: {
+          email: 'legacy.unverified@example.com',
+          password: 'WrongPassword!',
+        },
+      });
+      assert.equal(wrongPassRes.status, 401);
+      const stillUnverified = await User.findOne({
+        email: 'legacy.unverified@example.com',
+      });
+      assert.equal(stillUnverified.isVerified, false);
+
+      // 3. Legacy unverified user with valid password activates and signs in immediately
+      const legacyLogin = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        body: {
+          email: 'legacy.unverified@example.com',
+          password: 'Password123!',
+        },
+      });
+      assert.equal(legacyLogin.status, 200);
+      assert.equal(legacyLogin.json.data.user.isVerified, true);
+      assert.ok(legacyLogin.json.data.token);
+    } finally {
+      env.nodeEnv = prevNodeEnv;
+      env.mailProvider = prevMailProvider;
+      env.autoVerifyWhenNoMail = prevAutoVerify;
     }
   });
 });

@@ -70,7 +70,8 @@ export default function RegisterPage() {
   const isRealSmtp =
     isAutoVerified ||
     result?.delivery?.transport === 'smtp' ||
-    result?.delivery?.transport === 'resend';
+    result?.delivery?.transport === 'resend' ||
+    result?.delivery?.transport === 'brevo';
   const previewUrl = result?.delivery?.previewUrl;
 
   return (
