@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CreditCard,
+  Lock,
   Minus,
   Plus,
   ShieldCheck,
@@ -9,36 +10,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import api from '../services/api';
-import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { formatINR, STORE_INFO } from '../utils/storeBrand';
 
-function ensureRazorpayScript() {
-  if (typeof window.Razorpay === 'function') {
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    const existing = document.querySelector(
-      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
-    );
-    if (existing) {
-      existing.addEventListener('load', () => resolve(typeof window.Razorpay === 'function'));
-      existing.addEventListener('error', () => resolve(false));
-      setTimeout(() => resolve(typeof window.Razorpay === 'function'), 3500);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(typeof window.Razorpay === 'function');
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
 export default function CheckoutPage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     items,
     serviceType,
@@ -54,22 +31,60 @@ export default function CheckoutPage() {
   } = useCart();
 
   const [processing, setProcessing] = useState(false);
+  const [verifyingReturn, setVerifyingReturn] = useState(false);
   const [error, setError] = useState('');
   const [pendingCheckout, setPendingCheckout] = useState(null);
-  const [sandboxMethod, setSandboxMethod] = useState('upi');
-  const [showManualHmac, setShowManualHmac] = useState(false);
-  const [manualPayId, setManualPayId] = useState('');
-  const [manualSig, setManualSig] = useState('');
+  const [sandboxMethod, setSandboxMethod] = useState('card');
+  const idempotencyKeyRef = useRef(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
 
-  const verifyWithBackend = async ({ orderId, razorpay_payment_id, razorpay_signature }) => {
-    await api.post('/payments/verify', {
-      orderId,
-      razorpay_payment_id,
-      razorpay_signature,
-    });
-    clearCart();
-    navigate('/orders', { state: { justPaidOrderId: orderId } });
-  };
+  useEffect(() => {
+    const stripeStatus = searchParams.get('stripe_status');
+    const orderId = searchParams.get('order_id');
+    const sessionId = searchParams.get('session_id');
+    if (!stripeStatus || !orderId) return undefined;
+
+    let active = true;
+    (async () => {
+      if (stripeStatus === 'success' && sessionId) {
+        setVerifyingReturn(true);
+        setError('');
+        try {
+          await api.post('/payments/verify', { orderId, sessionId });
+          if (!active) return;
+          clearCart();
+          navigate('/orders', { replace: true, state: { justPaidOrderId: orderId } });
+        } catch (err) {
+          if (active) {
+            setError(err.message);
+            setSearchParams({}, { replace: true });
+          }
+        } finally {
+          if (active) setVerifyingReturn(false);
+        }
+      } else if (stripeStatus === 'canceled') {
+        try {
+          await api.post('/payments/mark-failed', {
+            orderId,
+            reason: 'Customer canceled Stripe Checkout session',
+          });
+        } catch {
+          // Best-effort sync
+        }
+        if (active) {
+          setError('Stripe Checkout was canceled. Review your order and try again when ready.');
+          setSearchParams({}, { replace: true });
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [searchParams, setSearchParams, clearCart, navigate]);
 
   const handleSandboxSimulate = async (outcome) => {
     if (!pendingCheckout) return;
@@ -86,6 +101,9 @@ export default function CheckoutPage() {
         navigate('/orders', {
           state: { justPaidOrderId: pendingCheckout.order._id },
         });
+      } else if (outcome === 'failure') {
+        setError(data.message || 'Simulated payment failure recorded.');
+        setPendingCheckout(null);
       }
     } catch (err) {
       setError(err.message);
@@ -128,72 +146,20 @@ export default function CheckoutPage() {
         notes: notes.trim(),
       };
 
-      const { data } = await api.post('/orders/create-checkout', payload);
-      const { order, razorpayOrder } = data.data;
+      const { data } = await api.post('/orders/create-checkout', payload, {
+        headers: {
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
+      });
+      const { order, stripeCheckout } = data.data;
 
-      if (!razorpayOrder.simulated) {
-        const sdkLoaded = await ensureRazorpayScript();
-        if (!sdkLoaded || typeof window.Razorpay !== 'function') {
-          throw new Error(
-            'Unable to load Razorpay Checkout SDK. Please check your internet connection and retry.'
-          );
+      if (!stripeCheckout.simulated) {
+        if (!stripeCheckout.url) {
+          throw new Error('Stripe Checkout URL was not returned by the server.');
         }
-
-        const options = {
-          key: import.meta.env.VITE_RAZORPAY_KEY_ID || razorpayOrder.keyId,
-          amount: razorpayOrder.amount,
-          currency: razorpayOrder.currency,
-          name: STORE_INFO.name,
-          description: `Order ${order.orderNumber}`,
-          image: '/logo.jpg',
-          order_id: razorpayOrder.id,
-          prefill: {
-            name: user?.name || '',
-            email: user?.email || '',
-          },
-          theme: {
-            color: '#B91C1C',
-          },
-          handler: async (response) => {
-            try {
-              setProcessing(true);
-              await verifyWithBackend({
-                orderId: order._id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-              });
-            } catch (verifyErr) {
-              setError(verifyErr.message);
-              setProcessing(false);
-            }
-          },
-          modal: {
-            ondismiss: () => {
-              setProcessing(false);
-            },
-          },
-        };
-
-        const rzp = new window.Razorpay(options);
-        rzp.on('payment.failed', async (failEvent) => {
-          const reason =
-            failEvent?.error?.description ||
-            failEvent?.error?.reason ||
-            'Payment failed at Razorpay gateway.';
-          try {
-            await api.post('/payments/mark-failed', {
-              orderId: order._id,
-              reason,
-            });
-          } catch {
-            // Best-effort status sync
-          }
-          setError(`Razorpay Payment Failed: ${reason}`);
-          setProcessing(false);
-        });
-        rzp.open();
+        window.location.assign(stripeCheckout.url);
       } else {
-        setPendingCheckout({ order, razorpayOrder });
+        setPendingCheckout({ order, stripeCheckout });
         setProcessing(false);
       }
     } catch (err) {
@@ -202,22 +168,21 @@ export default function CheckoutPage() {
     }
   };
 
-  const handleManualVerify = async (e) => {
-    e.preventDefault();
-    if (!pendingCheckout) return;
-    setError('');
-    setProcessing(true);
-    try {
-      await verifyWithBackend({
-        orderId: pendingCheckout.order._id,
-        razorpay_payment_id: manualPayId.trim(),
-        razorpay_signature: manualSig.trim(),
-      });
-    } catch (err) {
-      setError(err.message);
-      setProcessing(false);
-    }
-  };
+  if (verifyingReturn) {
+    return (
+      <div className="min-h-[70vh] floral-pattern-bg flex items-center justify-center px-4 py-12">
+        <div className="ornate-card rounded-3xl p-10 text-center max-w-md space-y-4">
+          <div className="animate-spin rounded-full h-12 w-12 border-4 border-[#635BFF] border-t-transparent mx-auto" />
+          <h1 className="font-display text-2xl font-bold text-[#1F1715]">
+            Verifying Stripe Payment...
+          </h1>
+          <p className="text-sm text-[#6B5B53]">
+            Confirming your payment with Stripe and reserving kitchen ingredients atomically.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (items.length === 0 && !pendingCheckout) {
     return (
@@ -253,7 +218,7 @@ export default function CheckoutPage() {
     <div className="floral-pattern-bg min-h-[80vh] py-10 px-4 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto">
         <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#1F1715] mb-8">
-          Order Summary &amp; Razorpay Checkout
+          Order Summary &amp; Stripe Checkout
         </h1>
 
         {error && (
@@ -272,8 +237,8 @@ export default function CheckoutPage() {
                   className="w-11 h-11 rounded-xl object-cover border border-[#EADCD0]"
                 />
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-[#FEF3C7] text-[#B45309]">
-                    Local Razorpay Sandbox
+                  <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4338CA]">
+                    Local Stripe Sandbox
                   </span>
                   <h2 className="font-display text-xl sm:text-2xl font-bold text-[#1F1715] mt-0.5">
                     {STORE_INFO.name}
@@ -292,26 +257,26 @@ export default function CheckoutPage() {
 
             <div className="rounded-2xl bg-[#FAF1E6] border border-[#EADCD0] p-4 text-xs text-[#4B3F39] space-y-1">
               <p>
-                <strong>Server Order ID:</strong>{' '}
-                <code>{pendingCheckout.razorpayOrder.id}</code>
+                <strong>Stripe Session ID:</strong>{' '}
+                <code>{pendingCheckout.stripeCheckout.sessionId}</code>
               </p>
               <p>
-                Running in <strong>Local Sandbox Simulator</strong> (because{' '}
-                <code>RAZORPAY_KEY_ID</code> is still placeholder in{' '}
-                <code>server/.env</code>). Server-side HMAC verification and atomic stock
-                deduction still execute identically.
+                Running in <strong>Local Stripe Sandbox</strong> (because{' '}
+                <code>STRIPE_SECRET_KEY</code> is still placeholder in{' '}
+                <code>server/.env</code>). Server-authoritative pricing, idempotency,
+                and atomic stock deduction execute identically to production.
               </p>
             </div>
 
             <div className="space-y-2">
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B5B53]">
-                Choose Simulated Test Method
+                Choose Simulated Stripe Payment Method
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
-                  { id: 'upi', label: 'Test UPI (success@razorpay)' },
-                  { id: 'card', label: 'Test Visa Card (4111 •••• 1111)' },
-                  { id: 'netbanking', label: 'Test NetBanking (HDFC/SBI)' },
+                  { id: 'card', label: 'Test Visa (4242 •••• 4242)' },
+                  { id: 'link', label: 'Stripe Link Instant Pay' },
+                  { id: 'upi', label: 'Test UPI / Wallet' },
                 ].map((m) => (
                   <button
                     key={m.id}
@@ -319,7 +284,7 @@ export default function CheckoutPage() {
                     onClick={() => setSandboxMethod(m.id)}
                     className={`p-2.5 rounded-xl border text-xs font-semibold transition-all ${
                       sandboxMethod === m.id
-                        ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
+                        ? 'bg-[#635BFF] text-white border-[#635BFF]'
                         : 'bg-white text-[#1F1715] border-[#EADCD0] hover:bg-[#FAF1E6]'
                     }`}
                   >
@@ -336,7 +301,7 @@ export default function CheckoutPage() {
                 onClick={() => handleSandboxSimulate('success')}
                 className="w-full py-3.5 px-4 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-semibold shadow-sm disabled:opacity-50"
               >
-                {processing ? 'Processing...' : 'Pay Now (Demo Razorpay Test)'}
+                {processing ? 'Processing...' : 'Pay Now (Stripe Test Sandbox)'}
               </button>
               <button
                 type="button"
@@ -348,55 +313,11 @@ export default function CheckoutPage() {
               </button>
             </div>
 
-            <div className="pt-2 border-t border-[#EADCD0]">
-              <button
-                type="button"
-                onClick={() => setShowManualHmac((v) => !v)}
-                className="text-xs font-semibold text-[#6B5B53] hover:text-[#B91C1C] underline"
-              >
-                {showManualHmac
-                  ? 'Hide Manual HMAC Signature Form'
-                  : 'Advanced: Submit Manual HMAC-SHA256 Signature'}
-              </button>
-
-              {showManualHmac && (
-                <form onSubmit={handleManualVerify} className="space-y-3 mt-4">
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B5B53] mb-1">
-                      Razorpay Payment ID
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={manualPayId}
-                      onChange={(e) => setManualPayId(e.target.value)}
-                      placeholder="pay_test_123456"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#EADCD0] bg-white text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B5B53] mb-1">
-                      HMAC-SHA256 Signature
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={manualSig}
-                      onChange={(e) => setManualSig(e.target.value)}
-                      placeholder="64-char hex HMAC over razorpayOrderId|razorpay_payment_id"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#EADCD0] bg-white text-sm font-mono"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={processing}
-                    className="w-full py-3 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white font-semibold"
-                  >
-                    {processing ? 'Verifying Signature...' : 'Verify Payment Signature'}
-                  </button>
-                </form>
-              )}
-            </div>
+            <p className="text-[11px] text-[#6B5B53] flex items-center gap-1.5 justify-center pt-1">
+              <Lock className="w-3.5 h-3.5 text-[#635BFF]" />
+              Add real <code>STRIPE_SECRET_KEY</code> &amp; <code>STRIPE_WEBHOOK_SECRET</code> in{' '}
+              <code>server/.env</code> to redirect to live Stripe Hosted Checkout.
+            </p>
           </div>
         ) : (
           <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -537,7 +458,7 @@ export default function CheckoutPage() {
                 </div>
                 <div className="flex justify-between text-[#15803D] text-xs pt-1">
                   <span>Server-Authoritative Pricing</span>
-                  <span>Verified at Checkout</span>
+                  <span>Verified via Stripe Checkout</span>
                 </div>
               </div>
 
@@ -551,15 +472,15 @@ export default function CheckoutPage() {
               <button
                 type="submit"
                 disabled={processing}
-                className="w-full py-3.5 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white font-semibold shadow-md inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                className="w-full py-3.5 rounded-xl bg-[#635BFF] hover:bg-[#5248F5] text-white font-semibold shadow-md inline-flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 <CreditCard className="w-5 h-5" />
-                {processing ? 'Preparing Razorpay Order...' : 'Pay with Razorpay (Test Mode)'}
+                {processing ? 'Creating Stripe Session...' : 'Pay Securely with Stripe'}
               </button>
 
               <p className="text-[11px] text-[#6B5B53] flex items-center gap-1.5 justify-center">
                 <ShieldCheck className="w-4 h-4 text-[#15803D]" />
-                HMAC-SHA256 verified · Stock deducted atomically on payment
+                PCI-compliant Stripe Checkout · Idempotent &amp; atomic stock deduction
               </p>
             </aside>
           </form>

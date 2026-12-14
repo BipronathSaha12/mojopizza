@@ -193,6 +193,10 @@ export default function AdminOrdersPage() {
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                           order.paymentStatus === 'paid'
                             ? 'bg-[#DCFCE7] text-[#15803D]'
+                            : order.paymentStatus === 'refunded'
+                            ? 'bg-[#EEF2FF] text-[#4338CA]'
+                            : order.paymentStatus === 'failed'
+                            ? 'bg-[#FEE2E2] text-[#B91C1C]'
                             : 'bg-[#FEF3C7] text-[#B45309]'
                         }`}
                       >
@@ -320,6 +324,8 @@ export default function AdminOrdersPage() {
                           className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${
                             order.paymentStatus === 'paid'
                               ? 'bg-[#DCFCE7] text-[#15803D]'
+                              : order.paymentStatus === 'refunded'
+                              ? 'bg-[#EEF2FF] text-[#4338CA]'
                               : order.paymentStatus === 'failed'
                               ? 'bg-[#FEE2E2] text-[#B91C1C]'
                               : 'bg-[#FEF3C7] text-[#B45309]'

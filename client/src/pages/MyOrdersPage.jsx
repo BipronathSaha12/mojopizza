@@ -69,7 +69,7 @@ function ReceiptModal({ order, onClose }) {
             </p>
             <p>
               <strong className="text-[#1F1715]">Payment Ref:</strong>{' '}
-              {order.razorpayPaymentId || 'Verified'}
+              {order.stripePaymentIntentId || 'Verified'}
             </p>
             <p>
               <strong className="text-[#1F1715]">Service:</strong> {order.serviceType}
@@ -348,6 +348,8 @@ export default function MyOrdersPage() {
                         className={`px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${
                           order.paymentStatus === 'paid'
                             ? 'bg-[#DCFCE7] text-[#15803D]'
+                            : order.paymentStatus === 'refunded'
+                            ? 'bg-[#EEF2FF] text-[#4338CA]'
                             : order.paymentStatus === 'failed'
                             ? 'bg-[#FEE2E2] text-[#B91C1C]'
                             : 'bg-[#FEF3C7] text-[#B45309]'
@@ -443,9 +445,13 @@ export default function MyOrdersPage() {
 
                 {order.paymentStatus === 'paid' ? (
                   <OrderStepper currentStatus={order.orderStatus} />
+                ) : order.paymentStatus === 'refunded' ? (
+                  <p className="text-xs text-[#4338CA] bg-[#EEF2FF] px-3 py-2 rounded-xl font-medium">
+                    Automatic Stripe refund issued ({order.stripeRefundId || 'processed'}) because an ingredient sold out during checkout.
+                  </p>
                 ) : (
                   <p className="text-xs text-[#B45309] bg-[#FEF3C7] px-3 py-2 rounded-xl">
-                    Awaiting Razorpay payment confirmation before kitchen dispatch.
+                    Awaiting Stripe payment confirmation before kitchen dispatch.
                   </p>
                 )}
 
