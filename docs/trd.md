@@ -43,7 +43,7 @@ All JSON responses follow `{ success: boolean, message?: string, data?: ... }`.
 
 | Method | Endpoint | Auth / Role | Request Body / Params | Response (`200`/`201`) |
 |---|---|---|---|---|
-| `GET` | `/api/health` | Public | — | `{ success: true, store: "MOJO Pizza - 2X Toppings", db: "connected" }` |
+| `GET` | `/api/health` | Public | — | `200` `{ success: true, store: "MOJO Pizza - 2X Toppings", db: "connected" }` (`503` if disconnected) |
 | `POST` | `/api/auth/register` | Public | `{ name, email, password, phone? }` | `201` User summary + delivery metadata (`role` forced `'user'`) |
 | `POST` | `/api/auth/resend-verification` | Public | `{ email }` | `200` Fresh verification link (60s per-email cooldown) |
 | `GET` | `/api/auth/verify/:token` | Public | URL param `token` | `200` `{ success: true, message: "Email verified..." }` |

@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import mongoose from 'mongoose';
 import env from './env.js';
 
@@ -22,7 +23,7 @@ export async function connectDB(uri = env.mongoUri) {
     });
   }
 
-  await mongoose.connect(uri, {
+  const connectOptions = {
     maxPoolSize: env.mongoMaxPoolSize,
     minPoolSize: env.mongoMinPoolSize,
     serverSelectionTimeoutMS: 5000,
@@ -30,7 +31,27 @@ export async function connectDB(uri = env.mongoUri) {
     maxIdleTimeMS: 30000,
     retryWrites: true,
     w: 'majority',
-  });
+  };
+
+  try {
+    await mongoose.connect(uri, connectOptions);
+  } catch (err) {
+    const isSrvRefused =
+      uri.startsWith('mongodb+srv://') &&
+      err?.code === 'ECONNREFUSED' &&
+      err?.syscall === 'querySrv';
+
+    if (!isSrvRefused) {
+      throw err;
+    }
+
+    // Windows local/ISP DNS resolvers often refuse _mongodb._tcp SRV queries; fall back to public resolvers
+    console.warn(
+      '[DB] Local DNS refused MongoDB SRV lookup; retrying with public DNS resolvers (1.1.1.1, 8.8.8.8)...'
+    );
+    dns.setServers(['1.1.1.1', '8.8.8.8']);
+    await mongoose.connect(uri, connectOptions);
+  }
 
   return mongoose.connection;
 }

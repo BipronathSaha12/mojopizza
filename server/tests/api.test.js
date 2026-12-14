@@ -837,4 +837,21 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
       env.autoVerifyWhenNoMail = prevAutoVerify;
     }
   });
+
+  it('returns 200 on /api/health when DB is connected and 503 when disconnected', async () => {
+    const okHealth = await apiFetch('/api/health');
+    assert.equal(okHealth.status, 200);
+    assert.equal(okHealth.json.success, true);
+    assert.equal(okHealth.json.db, 'connected');
+
+    try {
+      await disconnectDB();
+      const downHealth = await apiFetch('/api/health');
+      assert.equal(downHealth.status, 503);
+      assert.equal(downHealth.json.success, false);
+      assert.equal(downHealth.json.db, 'disconnected');
+    } finally {
+      await connectDB(mongoServer.getUri());
+    }
+  });
 });
