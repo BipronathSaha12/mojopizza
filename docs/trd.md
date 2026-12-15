@@ -52,7 +52,7 @@ All JSON responses follow `{ success: boolean, message?: string, data?: ... }`.
 | `POST` | `/api/auth/forgot-password` | Public | `{ email }` | `200` Generic success message (60s per-email cooldown) |
 | `POST` | `/api/auth/reset-password/:token` | Public | `{ password }` | `200` Password updated notice |
 | `GET` | `/api/auth/me` | JWT (`user`/`admin`) | — | `200` `{ user }` |
-| `GET` | `/api/inventory/options` | Public | — | `200` `{ grouped: { base, sauce, cheese, vegetable }, varieties }` (5s TTL cached) |
+| `GET` | `/api/inventory/options` | Public | — | `200` `{ grouped: { base, sauce, cheese, vegetable }, varieties }` (live `.lean()` read by default; `OPTIONS_CACHE_TTL_MS=0`) |
 | `GET` | `/api/reviews` | Public | — | `200` `{ reviews }` (latest verified customer reviews) |
 | `POST` | `/api/orders/create-checkout` | JWT (`user`) | `{ items: [...], serviceType, deliveryAddress?, notes? }` | `201` `{ order, stripeCheckout: { sessionId, url, amount, currency, publishableKey, simulated } }` |
 | `GET` | `/api/orders/my-orders` | JWT (`user`) | `?page=1&limit=25` | `200` `{ orders, pagination }` (scoped to `req.user.id`) |

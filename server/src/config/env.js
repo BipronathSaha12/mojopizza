@@ -55,6 +55,7 @@ const env = {
     process.env.NODE_ENV !== 'production' || process.env.SEED_DEMO_DATA === 'true',
   adminAlertEmail: process.env.ADMIN_ALERT_EMAIL || 'admin@pizzaburgwari.com',
   lowStockCronSchedule: process.env.LOW_STOCK_CRON_SCHEDULE || '*/15 * * * *',
+  optionsCacheTtlMs: Math.max(0, Number(process.env.OPTIONS_CACHE_TTL_MS ?? 0) || 0),
   adminSeedEmail: process.env.ADMIN_SEED_EMAIL || 'admin@pizzaburgwari.com',
   adminSeedPassword: process.env.ADMIN_SEED_PASSWORD || 'Admin@Wari2026!',
   demoCustomerEmail:

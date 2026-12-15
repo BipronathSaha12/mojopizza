@@ -907,4 +907,34 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
     assert.equal(finalItem.stock, 23);
     assert.equal(finalItem.lowStockAlertSent, false);
   });
+
+  it('returns live stock across simulated instances on /api/inventory/options without stale process cache', async () => {
+    const first = await apiFetch('/api/inventory/options');
+    assert.equal(first.status, 200);
+    assert.equal(first.json.cached, false);
+
+    const firstBase = first.json.data.grouped.base[0];
+    const originalStock = firstBase.stock;
+
+    // Simulate another backend instance updating stock directly in MongoDB without invalidating this process's cache
+    await InventoryItem.updateOne(
+      { _id: firstBase._id },
+      { $set: { stock: originalStock + 5 } }
+    );
+
+    try {
+      const second = await apiFetch('/api/inventory/options');
+      assert.equal(second.status, 200);
+      assert.equal(second.json.cached, false);
+      const updatedBase = second.json.data.grouped.base.find(
+        (b) => b._id === firstBase._id
+      );
+      assert.equal(updatedBase.stock, originalStock + 5);
+    } finally {
+      await InventoryItem.updateOne(
+        { _id: firstBase._id },
+        { $set: { stock: originalStock } }
+      );
+    }
+  });
 });

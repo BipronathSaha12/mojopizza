@@ -1,8 +1,8 @@
+import env from '../config/env.js';
 import InventoryItem from '../models/InventoryItem.js';
 import PizzaVariety from '../models/PizzaVariety.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
-const OPTIONS_CACHE_TTL_MS = 5000;
 let optionsCache = {
   payload: null,
   expiresAt: 0,
@@ -13,8 +13,9 @@ export function invalidateOptionsCache() {
 }
 
 export const getBuilderOptions = asyncHandler(async (_req, res) => {
+  const ttlMs = env.optionsCacheTtlMs;
   const now = Date.now();
-  if (optionsCache.payload && now < optionsCache.expiresAt) {
+  if (ttlMs > 0 && optionsCache.payload && now < optionsCache.expiresAt) {
     return res.status(200).json({
       success: true,
       cached: true,
@@ -76,10 +77,14 @@ export const getBuilderOptions = asyncHandler(async (_req, res) => {
     varieties: enrichedVarieties,
   };
 
-  optionsCache = {
-    payload,
-    expiresAt: now + OPTIONS_CACHE_TTL_MS,
-  };
+  if (ttlMs > 0) {
+    optionsCache = {
+      payload,
+      expiresAt: now + ttlMs,
+    };
+  } else {
+    res.set('Cache-Control', 'no-store');
+  }
 
   return res.status(200).json({
     success: true,

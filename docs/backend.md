@@ -139,7 +139,7 @@ Each element of `Order.items`:
   - `PizzaVariety`: `{ isFeatured: 1, category: 1 }`.
   - `Order`: `{ user: 1, createdAt: -1 }`, `{ paymentStatus: 1, orderStatus: 1, createdAt: -1 }`, `{ createdAt: -1 }`, plus partial unique indexes (`$type: 'string'`) on `stripeSessionId` and `stripePaymentIntentId`.
   - `WebhookEvent`: unique `eventId` with 30-day TTL on `processedAt`.
-- **Read-Path Optimization:** `.lean()` on read-only queries, 5-second TTL catalog cache on `GET /api/inventory/options` (invalidated automatically on stock deduction or admin restock), and server-side pagination (`?page=&limit=`) on `GET /api/orders/my-orders` and `GET /api/admin/orders`.
+- **Read-Path Consistency & Optimization:** `.lean()` on read-only queries, live MongoDB catalog reads on `GET /api/inventory/options` by default (`OPTIONS_CACHE_TTL_MS=0` for multi-instance stock accuracy, with optional in-process TTL + `invalidateOptionsCache()`), and server-side pagination (`?page=&limit=`) on `GET /api/orders/my-orders` and `GET /api/admin/orders`.
 
 ---
 
