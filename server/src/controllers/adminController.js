@@ -27,23 +27,47 @@ export const updateInventoryItem = asyncHandler(async (req, res) => {
     throw new AppError('Invalid inventory item ID.', 400);
   }
 
-  const item = await InventoryItem.findById(id);
+  const { stock, restockDelta, threshold, pricePaise, isAvailable } =
+    req.validatedBody;
+
+  const updateDoc = {};
+  const setFields = {};
+  if (stock !== undefined) setFields.stock = stock;
+  if (threshold !== undefined) setFields.threshold = threshold;
+  if (pricePaise !== undefined) setFields.pricePaise = pricePaise;
+  if (isAvailable !== undefined) setFields.isAvailable = isAvailable;
+
+  if (Object.keys(setFields).length > 0) {
+    updateDoc.$set = setFields;
+  }
+  if (restockDelta !== undefined) {
+    updateDoc.$inc = { stock: restockDelta };
+  }
+
+  let item = await InventoryItem.findOneAndUpdate({ _id: id }, updateDoc, {
+    returnDocument: 'after',
+    runValidators: true,
+  });
   if (!item) {
     throw new AppError('Inventory item not found.', 404);
   }
 
-  const { stock, threshold, pricePaise, isAvailable } = req.validatedBody;
-  if (stock !== undefined) item.stock = stock;
-  if (threshold !== undefined) item.threshold = threshold;
-  if (pricePaise !== undefined) item.pricePaise = pricePaise;
-  if (isAvailable !== undefined) item.isAvailable = isAvailable;
-
-  // Reset spam-guard flag whenever updated stock meets or exceeds threshold
-  if (item.stock >= item.threshold) {
-    item.lowStockAlertSent = false;
+  // Reset spam-guard flag atomically only if stock still meets or exceeds threshold
+  if (item.lowStockAlertSent && item.stock >= item.threshold) {
+    const resetItem = await InventoryItem.findOneAndUpdate(
+      {
+        _id: id,
+        lowStockAlertSent: true,
+        $expr: { $gte: ['$stock', '$threshold'] },
+      },
+      { $set: { lowStockAlertSent: false } },
+      { returnDocument: 'after' }
+    );
+    if (resetItem) {
+      item = resetItem;
+    }
   }
 
-  await item.save();
   invalidateOptionsCache();
 
   res.status(200).json({

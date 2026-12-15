@@ -861,4 +861,50 @@ describe('MOJO Pizza - 2X Toppings Backend Integration & Security Suite', () => 
       await connectDB(mongoServer.getUri());
     }
   });
+
+  it('atomically applies restockDelta alongside concurrent stock deductions and resets lowStockAlertSent', async () => {
+    const adminLogin = await apiFetch('/api/auth/admin/login', {
+      method: 'POST',
+      body: {
+        email: process.env.ADMIN_SEED_EMAIL,
+        password: process.env.ADMIN_SEED_PASSWORD,
+      },
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminToken = adminLogin.json.data.token;
+
+    const invRes = await apiFetch('/api/admin/inventory', { token: adminToken });
+    assert.equal(invRes.status, 200);
+    const target = invRes.json.data.items[0];
+
+    await InventoryItem.updateOne(
+      { _id: target._id },
+      { $set: { stock: 10, threshold: 20, lowStockAlertSent: true } }
+    );
+
+    const conflictRes = await apiFetch(`/api/admin/inventory/${target._id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: { stock: 25, restockDelta: 15 },
+    });
+    assert.equal(conflictRes.status, 400);
+
+    const [restockRes] = await Promise.all([
+      apiFetch(`/api/admin/inventory/${target._id}`, {
+        method: 'PATCH',
+        token: adminToken,
+        body: { restockDelta: 15 },
+      }),
+      InventoryItem.findOneAndUpdate(
+        { _id: target._id, stock: { $gte: 2 } },
+        { $inc: { stock: -2 } },
+        { returnDocument: 'after' }
+      ),
+    ]);
+    assert.equal(restockRes.status, 200);
+
+    const finalItem = await InventoryItem.findById(target._id);
+    assert.equal(finalItem.stock, 23);
+    assert.equal(finalItem.lowStockAlertSent, false);
+  });
 });
